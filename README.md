@@ -249,25 +249,49 @@ myssh -vvv user@hostname
 ### 升级
 
 ```bash
-# 重新运行安装脚本
-sudo ./install.sh
+# 重新运行安装脚本（会自动备份旧版本）
+./install.sh
 
-# 备份旧版本会自动创建
+# 或者指定安装模式
+./install.sh user    # 用户级安装
+./install.sh system  # 系统级安装
 ```
 
 ### 卸载
 
+使用专门的卸载脚本：
+
 ```bash
-# 删除主程序
-sudo rm /usr/local/bin/myssh
+# 运行卸载脚本
+./uninstall.sh
 
-# 删除配置文件（可选）
+# 卸载脚本会：
+# ✅ 自动删除所有myssh安装
+# ✅ 清理SSH配置中的myssh配置块
+# ✅ 删除用户配置文件和保存的别名
+# ✅ 清理shell配置中的PATH设置
+# ✅ 创建重要配置的备份文件
+# ⚠️  保留SSH密钥文件和其他SSH配置
+```
+
+### 手动卸载（可选）
+
+如果自动卸载脚本无法使用，可以手动卸载：
+
+```bash
+# 1. 删除主程序文件
+rm -f ~/bin/myssh ~/.local/bin/myssh /usr/local/bin/myssh
+
+# 2. 删除配置目录
 rm -rf ~/Library/Application\ Support/myssh
-# 或
 rm -rf ~/.config/myssh
+rm -rf ~/.myssh
 
-# 清理 SSH 配置中的 myssh 配置块
-# 手动编辑 ~/.ssh/config，删除 "# myssh:" 和 "# End myssh:" 之间的内容
+# 3. 清理SSH配置（手动编辑 ~/.ssh/config）
+# 删除 "# myssh:" 和 "# End myssh:" 之间的所有内容
+
+# 4. 清理PATH设置（手动编辑shell配置文件）
+# 删除包含 "MySSH PATH configuration" 的行
 ```
 
 ## 🤝 贡献
