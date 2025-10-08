@@ -12,15 +12,31 @@ MySSH 是一个强大的 SSH 配置管理工具，完全兼容原生 SSH 命令�
 
 ## 📦 安装
 
-### 快速安装
+### 快速安装（推荐）
 
 ```bash
 # 克隆或下载项目文件
 git clone <repository-url>
 cd myssh
 
-# 运行安装脚本（需要 sudo 权限）
-sudo ./install.sh
+# 使用统一管理脚本安装
+./myssh_manager.sh install
+
+# 或者选择系统级安装
+./myssh_manager.sh install system
+```
+
+### 传统安装方式
+
+```bash
+# 用户级安装（无需sudo）
+./install.sh user
+
+# 系统级安装（需要sudo）
+./install.sh system
+
+# 或者交互式选择
+./install.sh
 ```
 
 ### 手动安装
@@ -244,9 +260,30 @@ myssh -v user@hostname
 myssh -vvv user@hostname
 ```
 
-## 🔄 升级和卸载
+## 🔄 管理和维护
 
-### 升级
+### 统一管理脚本（推荐）
+
+```bash
+# 查看安装状态
+./myssh_manager.sh status
+
+# 安装（用户级默认）
+./myssh_manager.sh install
+
+# 安装（系统级）
+./myssh_manager.sh install system
+
+# 卸载
+./myssh_manager.sh uninstall
+
+# 查看帮助
+./myssh_manager.sh help
+```
+
+### 传统方式
+
+#### 升级
 
 ```bash
 # 重新运行安装脚本（会自动备份旧版本）
@@ -257,22 +294,25 @@ myssh -vvv user@hostname
 ./install.sh system  # 系统级安装
 ```
 
-### 卸载
-
-使用专门的卸载脚本：
+#### 卸载
 
 ```bash
-# 运行卸载脚本
+# 使用专门卸载脚本
 ./uninstall.sh
 
-# 卸载脚本会：
-# ✅ 自动删除所有myssh安装
-# ✅ 清理SSH配置中的myssh配置块
-# ✅ 删除用户配置文件和保存的别名
-# ✅ 清理shell配置中的PATH设置
-# ✅ 创建重要配置的备份文件
-# ⚠️  保留SSH密钥文件和其他SSH配置
+# 或使用统一管理脚本
+./myssh_manager.sh uninstall
 ```
+
+### 卸载说明
+
+卸载脚本会：
+- ✅ 自动删除所有myssh安装
+- ✅ 清理SSH配置中的myssh配置块
+- ✅ 删除用户配置文件和保存的别名
+- ✅ 清理shell配置中的PATH设置
+- ✅ 创建重要配置的备份文件
+- ⚠️  保留SSH密钥文件和其他SSH配置
 
 ### 手动卸载（可选）
 
