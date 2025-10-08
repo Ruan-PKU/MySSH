@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # =============================================================================
-# MySSH 统一管理脚本
+# MySSH 安装设置脚本
 # =============================================================================
 # 支持: install, uninstall, status, help 等操作
 
@@ -48,7 +48,7 @@ error_exit() {
 # 显示帮助信息
 show_help() {
     cat << EOF
-${CYAN}MySSH 管理工具 v${MYSSH_VERSION}${NC}
+${CYAN}MySSH 安装设置工具 v${MYSSH_VERSION}${NC}
 
 ${YELLOW}用法:${NC}
   $0 <命令> [选项]
@@ -84,8 +84,8 @@ EOF
 
 # 显示版本信息
 show_version() {
-    echo "MySSH 管理工具 v$MYSSH_VERSION"
-    echo "SSH配置管理工具统一管理脚本"
+    echo "MySSH 安装设置工具 v$MYSSH_VERSION"
+    echo "SSH配置管理工具安装脚本"
 }
 
 # =============================================================================
@@ -161,7 +161,7 @@ check_ssh_config_status() {
 
 # 显示详细状态
 show_status() {
-    echo -e "${CYAN}MySSH 安装状态${NC}"
+    echo -e "${CYAN}MySSH 状态检查${NC}"
     echo ""
 
     # 检查安装状态

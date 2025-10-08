@@ -19,24 +19,21 @@ MySSH 是一个强大的 SSH 配置管理工具，完全兼容原生 SSH 命令�
 git clone <repository-url>
 cd myssh
 
-# 使用统一管理脚本安装
-./myssh_manager.sh install
+# 使用安装脚本安装
+./setup.sh install
 
 # 或者选择系统级安装
-./myssh_manager.sh install system
+./setup.sh install system
 ```
 
 ### 传统安装方式
 
 ```bash
 # 用户级安装（无需sudo）
-./install.sh user
+./setup.sh user
 
 # 系统级安装（需要sudo）
-./install.sh system
-
-# 或者交互式选择
-./install.sh
+./setup.sh system
 ```
 
 ### 手动安装
@@ -262,23 +259,23 @@ myssh -vvv user@hostname
 
 ## 🔄 管理和维护
 
-### 统一管理脚本（推荐）
+### 安装设置脚本（推荐）
 
 ```bash
 # 查看安装状态
-./myssh_manager.sh status
+./setup.sh status
 
 # 安装（用户级默认）
-./myssh_manager.sh install
+./setup.sh install
 
 # 安装（系统级）
-./myssh_manager.sh install system
+./setup.sh install system
 
 # 卸载
-./myssh_manager.sh uninstall
+./setup.sh uninstall
 
 # 查看帮助
-./myssh_manager.sh help
+./setup.sh help
 ```
 
 ### 传统方式
@@ -287,21 +284,18 @@ myssh -vvv user@hostname
 
 ```bash
 # 重新运行安装脚本（会自动备份旧版本）
-./install.sh
+./setup.sh
 
 # 或者指定安装模式
-./install.sh user    # 用户级安装
-./install.sh system  # 系统级安装
+./setup.sh user    # 用户级安装
+./setup.sh system  # 系统级安装
 ```
 
 #### 卸载
 
 ```bash
-# 使用专门卸载脚本
-./uninstall.sh
-
-# 或使用统一管理脚本
-./myssh_manager.sh uninstall
+# 使用安装脚本卸载
+./setup.sh uninstall
 ```
 
 ### 卸载说明
