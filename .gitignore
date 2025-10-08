@@ -11,6 +11,11 @@ Thumbs.db
 test_install/
 *.myssh_backup
 
+# 文档文件（排除在Git外）
+*需求文档.md
+*技术设计文档.md
+2025-10-08-sshmyssh-ad.txt
+
 # 临时文件
 *.tmp
 *.temp
