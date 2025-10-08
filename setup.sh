@@ -7,13 +7,28 @@
 
 set -e
 
+# 检测是否强制使用无颜色模式
+FORCE_NO_COLOR="${FORCE_NO_COLOR:-false}"
+NO_COLOR="${NO_COLOR:-false}"
+
 # 颜色定义
-readonly RED='\033[0;31m'
-readonly GREEN='\033[0;32m'
-readonly YELLOW='\033[1;33m'
-readonly BLUE='\033[0;34m'
-readonly CYAN='\033[0;36m'
-readonly NC='\033[0m'
+if [[ "$FORCE_NO_COLOR" == "true" || "$NO_COLOR" == "true" ]]; then
+    readonly RED=''
+    readonly GREEN=''
+    readonly YELLOW=''
+    readonly BLUE=''
+    readonly CYAN=''
+    readonly NC=''
+    readonly COLOR_SUPPORT=false
+else
+    readonly RED='\033[0;31m'
+    readonly GREEN='\033[0;32m'
+    readonly YELLOW='\033[1;33m'
+    readonly BLUE='\033[0;34m'
+    readonly CYAN='\033[0;36m'
+    readonly NC='\033[0m'
+    readonly COLOR_SUPPORT=true
+fi
 
 # 版本信息
 readonly MYSSH_VERSION="1.0.0"
@@ -26,60 +41,109 @@ readonly SCRIPT_NAME="myssh"
 # 信息输出函数
 info_msg() {
     local msg="$1"
-    echo -e "${BLUE}信息: $msg${NC}"
+    if [[ "$COLOR_SUPPORT" == "true" ]]; then
+        echo -e "${BLUE}信息: $msg${NC}"
+    else
+        echo "信息: $msg"
+    fi
 }
 
 success_msg() {
     local msg="$1"
-    echo -e "${GREEN}✓ $msg${NC}"
+    if [[ "$COLOR_SUPPORT" == "true" ]]; then
+        echo -e "${GREEN}✓ $msg${NC}"
+    else
+        echo "✓ $msg"
+    fi
 }
 
 warning_msg() {
     local msg="$1"
-    echo -e "${YELLOW}警告: $msg${NC}"
+    if [[ "$COLOR_SUPPORT" == "true" ]]; then
+        echo -e "${YELLOW}警告: $msg${NC}"
+    else
+        echo "警告: $msg"
+    fi
 }
 
 error_exit() {
     local error_msg="$1"
-    echo -e "${RED}错误: $error_msg${NC}" >&2
+    if [[ "$COLOR_SUPPORT" == "true" ]]; then
+        echo -e "${RED}错误: $error_msg${NC}" >&2
+    else
+        echo "错误: $error_msg" >&2
+    fi
     exit 1
 }
 
 # 显示帮助信息
 show_help() {
-    cat << EOF
-${CYAN}MySSH 安装设置工具 v${MYSSH_VERSION}${NC}
+    if [[ "$COLOR_SUPPORT" == "true" ]]; then
+        printf "${CYAN}MySSH 安装设置工具 v${MYSSH_VERSION}${NC}\n"
+        printf "\n${YELLOW}用法:${NC}\n"
+        printf "  $0 <命令> [选项]\n\n"
+        printf "${YELLOW}命令:${NC}\n"
+        printf "  install [mode]     安装 MySSH\n"
+        printf "    user              用户级安装 (默认，无需sudo)\n"
+        printf "    system            系统级安装 (需要sudo)\n\n"
+        printf "  uninstall         卸载 MySSH\n\n"
+        printf "  status            显示安装状态\n\n"
+        printf "  version           显示版本信息\n\n"
+        printf "  help              显示此帮助信息\n\n"
+        printf "${YELLOW}示例:${NC}\n"
+        printf "  $0 install        # 用户级安装\n"
+        printf "  $0 install system # 系统级安装\n"
+        printf "  $0 uninstall      # 卸载\n"
+        printf "  $0 status         # 查看状态\n\n"
+        printf "${YELLOW}安装特性:${NC}\n"
+        printf "  ✅ 完全兼容SSH命令\n"
+        printf "  ✅ 别名快速连接\n"
+        printf "  ✅ 跨平台支持 (macOS/Linux)\n"
+        printf "  ✅ 用户配置独立管理\n"
+        printf "  ✅ 安全的配置文件管理\n"
+    else
+        printf "MySSH 安装设置工具 v${MYSSH_VERSION}\n"
+        printf "\n用法:\n"
+        printf "  $0 <命令> [选项]\n\n"
+        printf "命令:\n"
+        printf "  install [mode]     安装 MySSH\n"
+        printf "    user              用户级安装 (默认，无需sudo)\n"
+        printf "    system            系统级安装 (需要sudo)\n\n"
+        printf "  uninstall         卸载 MySSH\n\n"
+        printf "  status            显示安装状态\n\n"
+        printf "  version           显示版本信息\n\n"
+        printf "  help              显示此帮助信息\n\n"
+        printf "示例:\n"
+        printf "  $0 install        # 用户级安装\n"
+        printf "  $0 install system # 系统级安装\n"
+        printf "  $0 uninstall      # 卸载\n"
+        printf "  $0 status         # 查看状态\n\n"
+        printf "安装特性:\n"
+        printf "  ✓ 完全兼容SSH命令\n"
+        printf "  ✓ 别名快速连接\n"
+        printf "  ✓ 跨平台支持 (macOS/Linux)\n"
+        printf "  ✓ 用户配置独立管理\n"
+        printf "  ✓ 安全的配置文件管理\n"
+    fi
+}
 
-${YELLOW}用法:${NC}
-  $0 <命令> [选项]
+# 颜色文本生成函数
+color_text() {
+    local color="$1"
+    local text="$2"
 
-${YELLOW}命令:${NC}
-  install [mode]     安装 MySSH
-    user              用户级安装 (默认，无需sudo)
-    system            系统级安装 (需要sudo)
-
-  uninstall         卸载 MySSH
-
-  status            显示安装状态
-
-  version           显示版本信息
-
-  help              显示此帮助信息
-
-${YELLOW}示例:${NC}
-  $0 install        # 用户级安装
-  $0 install system # 系统级安装
-  $0 uninstall      # 卸载
-  $0 status         # 查看状态
-
-${YELLOW}安装特性:${NC}
-  ✅ 完全兼容SSH命令
-  ✅ 别名快速连接
-  ✅ 跨平台支持 (macOS/Linux)
-  ✅ 用户配置独立管理
-  ✅ 安全的配置文件管理
-
-EOF
+    if [[ "$COLOR_SUPPORT" == "true" ]]; then
+        case "$color" in
+            "red") echo -e "${RED}${text}${NC}" ;;
+            "green") echo -e "${GREEN}${text}${NC}" ;;
+            "yellow") echo -e "${YELLOW}${text}${NC}" ;;
+            "blue") echo -e "${BLUE}${text}${NC}" ;;
+            "cyan") echo -e "${CYAN}${text}${NC}" ;;
+            *) echo "$text" ;;
+        esac
+    else
+        echo "$text"
+    fi
 }
 
 # 显示版本信息
