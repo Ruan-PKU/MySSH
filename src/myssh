@@ -366,7 +366,7 @@ parse_ssh_args() {
 # 添加SSH配置
 add_ssh_config() {
     echo -e "${GREEN}添加新的 SSH 配置${NC}"
-    echo "请输入 SSH 连接命令 (例如: s514-2@162.105.183.233 -p 2621):"
+    echo "请输入 SSH 连接命令 (例如: example-user@192.168.1.100 -p 22):"
     echo -n "> "
     read -r ssh_input
 

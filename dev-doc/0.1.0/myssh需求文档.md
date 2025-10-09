@@ -7,7 +7,7 @@
 ## 核心功能
 
 ### 1. 添加 SSH 配置 (`myssh --add`)
-- 解析完整的 SSH 命令，如 `s514-2@162.105.183.233 -p 2621`
+- 解析完整的 SSH 命令，如 `example-user@192.168.1.100 -p 22`
 - 提取用户名、主机地址、端口、密钥文件等信息
 - 交互式询问用户为配置指定别名
 - 支持覆盖已存在的配置
@@ -41,8 +41,8 @@
    ```
    # myssh: GPU
    Host GPU
-       HostName 162.105.183.233
-       User s514-2
+       HostName 203.0.113.10
+       User example-user
        Port 2621
        IdentityFile ~/.ssh/id_rsa
    # End myssh: GPU
@@ -163,7 +163,7 @@ forward_to_ssh() {
 # ===== myssh 特定命令 =====
 # 添加配置
 myssh --add
-# 输入: s514-2@162.105.183.233 -p 2621
+# 输入: example-user@192.168.1.100 -p 22
 # 输入别名: GPU
 
 # 使用别名快速连接
@@ -180,10 +180,10 @@ myssh --help
 
 # ===== 完全兼容 SSH 命令 =====
 # 基本 SSH 连接
-myssh s514-2@162.105.183.233
+myssh example-user@192.168.1.100
 
 # 指定端口连接
-myssh -p 2621 s514-2@162.105.183.233
+myssh -p 2621 example-user@203.0.113.10
 
 # 使用密钥文件
 myssh -i ~/.ssh/mykey.pem user@hostname
