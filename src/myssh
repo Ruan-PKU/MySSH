@@ -1,0 +1,1466 @@
+#!/bin/bash
+
+# =============================================================================
+# myssh - SSH 配置管理工具
+# 版本: 0.1.1
+# 描述: 简化 SSH 连接管理，完全兼容原生 SSH 命令
+# 作者: Claude Code Assistant
+# =============================================================================
+
+# =============================================================================
+# 全局配置和常量定义
+# =============================================================================
+
+# 版本信息
+readonly MYSSH_VERSION="v0.1.1"
+
+# SSH配置文件路径
+readonly SSH_CONFIG_FILE="$HOME/.ssh/config"
+
+# GitHub 更新相关配置
+readonly GITHUB_REPO="Ruan-PKU/MySSH"
+readonly GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
+readonly GITHUB_BASE_URL="https://github.com/${GITHUB_REPO}"
+
+# 更新缓存和备份配置
+UPDATE_CACHE_FILE="$HOME/.myssh_update_cache"
+UPDATE_LOG_FILE="$HOME/.myssh_update.log"
+BACKUP_DIR="$HOME/.myssh_backups"
+UPDATE_CHECK_INTERVAL=604800  # 7天（秒）
+MAX_BACKUPS=5
+NETWORK_TIMEOUT=10  # 秒
+
+# 错误码定义
+readonly E_SUCCESS=0
+readonly E_INVALID_ARGS=1
+readonly E_CONFIG_NOT_FOUND=2
+readonly E_PERMISSION_ERROR=3
+readonly E_NETWORK_ERROR=4
+readonly E_UPDATE_ERROR=5
+readonly E_DOWNLOAD_ERROR=6
+readonly E_VERIFY_ERROR=7
+readonly E_ROLLBACK_ERROR=8
+readonly E_UPDATE_NOT_NEEDED=9
+readonly E_UPDATE_SUCCESS=10
+readonly E_UNKNOWN_ERROR=99
+
+# 颜色定义 - 根据环境变量决定是否使用颜色
+if [[ "$FORCE_NO_COLOR" == "true" || "$NO_COLOR" == "true" ]]; then
+    readonly RED=''
+    readonly GREEN=''
+    readonly YELLOW=''
+    readonly BLUE=''
+    readonly NC=''
+    readonly COLOR_SUPPORT=false
+else
+    readonly RED='\033[0;31m'
+    readonly GREEN='\033[0;32m'
+    readonly YELLOW='\033[1;33m'
+    readonly BLUE='\033[0;34m'
+    readonly NC='\033[0m' # No Color
+    readonly COLOR_SUPPORT=true
+fi
+
+# =============================================================================
+# 跨平台兼容性模块
+# =============================================================================
+
+# 检测操作系统
+detect_os() {
+    case "$(uname -s)" in
+        Darwin*)
+            echo "macos"
+            ;;
+        Linux*)
+            echo "linux"
+            ;;
+        *)
+            echo "unknown"
+            ;;
+    esac
+}
+
+# 获取配置目录路径
+get_config_dir() {
+    local os=$(detect_os)
+    local config_dir
+
+    case "$os" in
+        "macos")
+            # macOS 优先使用 Application Support 目录
+            if [[ -d "$HOME/Library/Application Support" ]]; then
+                config_dir="$HOME/Library/Application Support/myssh"
+            else
+                config_dir="$HOME/.myssh"
+            fi
+            ;;
+        "linux")
+            # Linux 使用 XDG 标准目录
+            if [[ -d "$HOME/.config" ]]; then
+                config_dir="$HOME/.config/myssh"
+            else
+                config_dir="$HOME/.myssh"
+            fi
+            ;;
+        *)
+            # 其他系统使用传统目录
+            config_dir="$HOME/.myssh"
+            ;;
+    esac
+
+    echo "$config_dir"
+}
+
+# 跨平台的 sed 命令
+safe_sed() {
+    local os=$(detect_os)
+    local pattern="$1"
+    local file="$2"
+    local backup_file="${file}.myssh_backup"
+
+    # 创建备份
+    cp "$file" "$backup_file" 2>/dev/null || true
+
+    case "$os" in
+        "macos")
+            sed -i '' "$pattern" "$file"
+            ;;
+        "linux")
+            sed -i "$pattern" "$file"
+            ;;
+        *)
+            echo -e "${RED}错误: 不支持的操作系统${NC}" >&2
+            return 1
+            ;;
+    esac
+
+    # 如果 sed 成功，删除备份文件
+    if [[ $? -eq 0 ]]; then
+        rm -f "$backup_file"
+    else
+        echo -e "${YELLOW}警告: sed 操作失败，备份文件保存在: $backup_file${NC}" >&2
+    fi
+}
+
+# 跨平台的 mktemp
+safe_mktemp() {
+    local os=$(detect_os)
+    local temp_file
+
+    case "$os" in
+        "macos"|"linux")
+            temp_file=$(mktemp) || {
+                echo -e "${RED}错误: 无法创建临时文件${NC}" >&2
+                return 1
+            }
+            ;;
+        *)
+            # 降级方案
+            temp_file="/tmp/myssh_temp_$$"
+            touch "$temp_file" || {
+                echo -e "${RED}错误: 无法创建临时文件${NC}" >&2
+                return 1
+            }
+            ;;
+    esac
+
+    echo "$temp_file"
+}
+
+# =============================================================================
+# 安全和工具函数
+# =============================================================================
+
+# 安全的输入验证
+sanitize_input() {
+    local input="$1"
+    local type="$2"
+    local result
+
+    case "$type" in
+        "alias")
+            # 只允许字母、数字、下划线、连字符，长度1-50
+            result=$(echo "$input" | grep -o '^[a-zA-Z0-9_-]\{1,50\}$')
+            ;;
+        "hostname")
+            # 基本主机名验证
+            result=$(echo "$input" | grep -o '^[a-zA-Z0-9.-]\{1,253\}$')
+            ;;
+        "port")
+            # 端口号验证 (1-65535)
+            result=$(echo "$input" | grep -o '^[1-9][0-9]\{0,4\}$' | head -1)
+            if [[ "$result" -gt 65535 ]]; then
+                result=""
+            fi
+            ;;
+        "user")
+            # 用户名验证 (字母、数字、下划线、连字符)
+            result=$(echo "$input" | grep -o '^[a-zA-Z0-9_-]\{1,32\}$')
+            ;;
+        *)
+            result=""
+            ;;
+    esac
+
+    echo "$result"
+}
+
+# 错误退出函数
+error_exit() {
+    local error_code="$1"
+    local error_msg="$2"
+
+    echo -e "${RED}错误: $error_msg${NC}" >&2
+    exit "$error_code"
+}
+
+# 信息输出函数
+info_msg() {
+    local msg="$1"
+    echo -e "${BLUE}信息: $msg${NC}"
+}
+
+# 成功消息函数
+success_msg() {
+    local msg="$1"
+    echo -e "${GREEN}✓ $msg${NC}"
+}
+
+# 警告消息函数
+warning_msg() {
+    local msg="$1"
+    echo -e "${YELLOW}警告: $msg${NC}"
+}
+
+# 权限检查
+check_permissions() {
+    local file="$1"
+    local operation="$2" # "read" or "write"
+
+    case "$operation" in
+        "read")
+            [[ -f "$file" && ! -r "$file" ]] && error_exit $E_PERMISSION_ERROR "文件不可读: $file"
+            ;;
+        "write")
+            local dir=$(dirname "$file")
+            [[ -d "$dir" && ! -w "$dir" ]] && error_exit $E_PERMISSION_ERROR "目录不可写: $dir"
+            ;;
+    esac
+}
+
+# 获取配置文件路径
+get_config_paths() {
+    local config_dir
+    config_dir=$(get_config_dir)
+    echo "$config_dir:${config_dir}/config"
+}
+
+# 初始化配置环境
+init_config_env() {
+    # 动态获取配置路径
+    local path_info
+    path_info=$(get_config_paths)
+    local config_dir=$(echo "$path_info" | cut -d':' -f1)
+    local config_file=$(echo "$path_info" | cut -d':' -f2)
+
+    # 创建配置目录
+    mkdir -p "$config_dir" 2>/dev/null || error_exit $E_PERMISSION_ERROR "无法创建配置目录: $config_dir"
+
+    # 创建配置文件
+    if [[ ! -f "$config_file" ]]; then
+        touch "$config_file" 2>/dev/null || error_exit $E_PERMISSION_ERROR "无法创建配置文件: $config_file"
+    fi
+
+    # 创建SSH配置目录
+    mkdir -p "$(dirname "$SSH_CONFIG_FILE")" 2>/dev/null || error_exit $E_PERMISSION_ERROR "无法创建SSH配置目录"
+
+    # 创建SSH配置文件
+    if [[ ! -f "$SSH_CONFIG_FILE" ]]; then
+        touch "$SSH_CONFIG_FILE" 2>/dev/null || error_exit $E_PERMISSION_ERROR "无法创建SSH配置文件"
+    fi
+
+    # 设置安全权限
+    chmod 700 "$config_dir" 2>/dev/null || true
+    chmod 600 "$config_file" 2>/dev/null || true
+}
+
+# =============================================================================
+# 命令路由和参数解析模块
+# =============================================================================
+
+# 判断是否为 myssh 特定命令
+is_myssh_command() {
+    local cmd="$1"
+
+    case "$cmd" in
+        --add|--list|--remove|--help|--version|--test|--update|--update-check|--update-force)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# 检查是否为保存的别名
+is_saved_alias() {
+    local alias_name="$1"
+
+    [[ -z "$alias_name" ]] && return 1
+
+    local path_info
+    path_info=$(get_config_paths)
+    local config_file=$(echo "$path_info" | cut -d':' -f2)
+
+    if [[ -f "$config_file" ]]; then
+        grep -q "^$alias_name|" "$config_file" 2>/dev/null
+    else
+        return 1
+    fi
+}
+
+# 解析SSH命令参数
+parse_ssh_args() {
+    local args="$@"
+    local user=""
+    local host=""
+    local port="22"
+    local identity_file=""
+    local remaining_args=()
+
+    # 解析用户@主机格式
+    if [[ "$args" =~ ^([a-zA-Z0-9_.-]+)@([a-zA-Z0-9.-]+) ]]; then
+        user="${BASH_REMATCH[1]}"
+        host="${BASH_REMATCH[2]}"
+
+        # 验证用户名和主机名
+        user=$(sanitize_input "$user" "user")
+        host=$(sanitize_input "$host" "hostname")
+
+        if [[ -z "$user" || -z "$host" ]]; then
+            return 1
+        fi
+
+        # 移除已解析的部分
+        args="${args#*@}"
+    fi
+
+    # 解析其他参数
+    eval "set -- $args"
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            -p)
+                if [[ $# -gt 1 ]]; then
+                    port=$(sanitize_input "$2" "port")
+                    [[ -z "$port" ]] && return 1
+                    shift 2
+                else
+                    return 1
+                fi
+                ;;
+            -i)
+                if [[ $# -gt 1 ]]; then
+                    identity_file="$2"
+                    shift 2
+                else
+                    return 1
+                fi
+                ;;
+            *)
+                remaining_args+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    # 输出解析结果
+    echo "$user|$host|$port|$identity_file"
+    return 0
+}
+
+# =============================================================================
+# 配置管理模块
+# =============================================================================
+
+# 添加SSH配置
+add_ssh_config() {
+    echo -e "${GREEN}添加新的 SSH 配置${NC}"
+    echo "请输入 SSH 连接命令 (例如: example-user@192.168.1.100 -p 22):"
+    echo -n "> "
+    read -r ssh_input
+
+    if [[ -z "$ssh_input" ]]; then
+        error_exit $E_INVALID_ARGS "SSH 连接命令不能为空"
+    fi
+
+    # 解析SSH参数
+    local parsed=$(parse_ssh_args "$ssh_input")
+    if [[ $? -ne 0 ]]; then
+        error_exit $E_INVALID_ARGS "无法解析SSH命令参数，请检查格式是否正确"
+    fi
+
+    local user=$(echo "$parsed" | cut -d'|' -f1)
+    local host=$(echo "$parsed" | cut -d'|' -f2)
+    local port=$(echo "$parsed" | cut -d'|' -f3)
+    local identity_file=$(echo "$parsed" | cut -d'|' -f4)
+
+    if [[ -z "$user" || -z "$host" ]]; then
+        error_exit $E_INVALID_ARGS "无法解析用户名和主机地址"
+    fi
+
+    # 获取别名
+    echo "请为此配置输入一个别名 (例如: GPU):"
+    echo -n "> "
+    read -r alias_name
+
+    alias_name=$(sanitize_input "$alias_name" "alias")
+    if [[ -z "$alias_name" ]]; then
+        error_exit $E_INVALID_ARGS "别名不能为空或包含非法字符"
+    fi
+
+    # 检查别名是否已存在
+    if is_saved_alias "$alias_name"; then
+        warning_msg "别名 '$alias_name' 已存在"
+        echo "是否覆盖? (y/N):"
+        echo -n "> "
+        read -r overwrite
+
+        if [[ "$overwrite" != "y" && "$overwrite" != "Y" ]]; then
+            info_msg "操作已取消"
+            exit 0
+        fi
+
+        # 删除旧配置
+        remove_config_internal "$alias_name"
+    fi
+
+    # 保存配置到文件
+    local path_info
+    path_info=$(get_config_paths)
+    local config_file=$(echo "$path_info" | cut -d':' -f2)
+
+    local timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+    echo "$alias_name|$user|$host|$port|$identity_file|$timestamp|$timestamp" >> "$config_file"
+
+    # 添加到SSH配置文件
+    add_to_ssh_config "$alias_name" "$user" "$host" "$port" "$identity_file"
+
+    success_msg "SSH 配置已保存: '$alias_name' -> $user@$host:$port"
+    info_msg "现在可以使用 'myssh $alias_name' 或 'ssh $alias_name' 连接"
+}
+
+# 添加配置到SSH配置文件
+add_to_ssh_config() {
+    local alias_name="$1"
+    local user="$2"
+    local host="$3"
+    local port="$4"
+    local identity_file="$5"
+
+    # 生成SSH配置块
+    local ssh_config_block
+    ssh_config_block=$(cat << EOF
+
+# myssh: $alias_name
+Host $alias_name
+    HostName $host
+    User $user
+    Port $port
+EOF
+)
+
+    # 添加密钥文件配置（如果存在）
+    if [[ -n "$identity_file" ]]; then
+        ssh_config_block="$ssh_config_block
+    IdentityFile $identity_file"
+    fi
+
+    ssh_config_block="$ssh_config_block
+# End myssh: $alias_name"
+
+    # 追加到SSH配置文件
+    echo "$ssh_config_block" >> "$SSH_CONFIG_FILE"
+}
+
+# 删除配置（内部函数，不带确认）
+remove_config_internal() {
+    local alias_name="$1"
+
+    # 获取配置文件路径
+    local path_info
+    path_info=$(get_config_paths)
+    local config_file=$(echo "$path_info" | cut -d':' -f2)
+
+    # 从配置文件中删除
+    if [[ -f "$config_file" ]]; then
+        safe_sed "/^$alias_name|/d" "$config_file"
+    fi
+
+    # 从SSH配置中删除
+    if [[ -f "$SSH_CONFIG_FILE" ]]; then
+        local temp_file=$(safe_mktemp)
+
+        # 删除myssh配置块
+        awk -v alias="$alias_name" '
+        /^# myssh: / {
+            if ($3 == alias) { in_block = 1; next }
+        }
+        /^# End myssh: / {
+            if ($3 == alias) { in_block = 0; next }
+        }
+        !in_block { print }
+        ' "$SSH_CONFIG_FILE" > "$temp_file"
+
+        mv "$temp_file" "$SSH_CONFIG_FILE"
+    fi
+}
+
+# 删除配置（带用户确认）
+remove_config() {
+    local alias_name="$1"
+
+    if [[ -z "$alias_name" ]]; then
+        error_exit $E_INVALID_ARGS "请提供要删除的别名"
+        echo "用法: myssh --remove <别名>"
+    fi
+
+    if ! is_saved_alias "$alias_name"; then
+        error_exit $E_CONFIG_NOT_FOUND "找不到别名 '$alias_name'"
+        info_msg "使用 'myssh --list' 查看所有可用配置"
+    fi
+
+    echo "确定要删除别名 '$alias_name' 的配置吗? (y/N):"
+    echo -n "> "
+    read -r confirm
+
+    if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+        remove_config_internal "$alias_name"
+        success_msg "已删除配置: '$alias_name'"
+    else
+        info_msg "操作已取消"
+    fi
+}
+
+# 计算字符串显示宽度（处理中文字符）
+calculate_display_width() {
+    local str="$1"
+    local width=0
+
+    # 使用 wc -m 来获取字符数，但这不是显示宽度
+    # 我们需要逐个字符检查
+    local i=0
+    while [[ $i -lt ${#str} ]]; do
+        local char="${str:$i:1}"
+
+        # 使用 LANG=C 和 wc -c 来获取字节长度
+        local byte_length=$(echo -n "$char" | LC_CTYPE=C wc -c)
+        byte_length=${byte_length// /}  # 去除空格
+
+        if [[ $byte_length -eq 1 ]]; then
+            # 单字节字符，通常是ASCII
+            width=$((width + 1))
+        else
+            # 多字节字符，通常是中文或其他全角字符
+            width=$((width + 2))
+        fi
+
+        i=$((i + 1))
+    done
+
+    echo "$width"
+}
+
+# 截断字符串到指定字符数
+truncate_to_width() {
+    local str="$1"
+    local max_chars="$2"
+
+    if [[ ${#str} -le $max_chars ]]; then
+        echo "$str"
+        return
+    fi
+
+    # 如果需要截断，为省略号预留空间
+    if [[ $max_chars -gt 3 ]]; then
+        local truncated_len=$((max_chars - 3))
+        echo "${str:0:$truncated_len}..."
+    else
+        echo "${str:0:$max_chars}"
+    fi
+}
+
+# 左对齐字符串到指定字符数
+pad_string() {
+    local str="$1"
+    local target_chars="$2"
+    local current_chars=${#str}
+    local padding=$((target_chars - current_chars))
+
+    if [[ $padding -gt 0 ]]; then
+        printf "%s%*s" "$str" "$padding" ""
+    else
+        printf "%s" "$str"
+    fi
+}
+
+# 列出所有配置
+list_configs() {
+    printf '%b已保存的 SSH 配置:%b\n' "$BLUE" "$NC"
+    echo ""
+
+    # 获取配置文件路径
+    local path_info
+    path_info=$(get_config_paths)
+    local config_file=$(echo "$path_info" | cut -d':' -f2)
+
+    if [[ ! -s "$config_file" ]]; then
+        warning_msg "没有保存的配置"
+        echo "使用 'myssh --add' 添加新配置"
+        return
+    fi
+
+    # 基于实测数据的最终精确对齐
+    # 标题行：根据实测位置差值调整
+    printf "%-16s %-13s %-19s %-7s %-26s %-13s\n" " Label" "Username" "Host" "Port" "ID_RSA" "time    "
+    printf "%-18s %-16s %-23s %-9s %-30s %-17s\n" " 别名" "用户名" "主机地址" "端口" "密钥文件" "创建时间"
+
+    # 分隔线：使用与数据行相同的格式
+    printf "%-16s %-13s %-19s %-7s %-26s %-13s\n" " -----" "--------" "--------" "----" "--------" "--------"
+
+    # 读取并显示配置
+    while IFS='|' read -r alias user host port identity_file created_time last_used; do
+        if [[ -n "$alias" ]]; then
+            # 缩减创建时间格式 (YYYY-MM-DD HH:MM)
+            local short_time="${created_time:0:16}"
+
+            # 处理密钥文件显示，确保显示长度一致
+            local identity_display="${identity_file:-NULL}"
+            if [[ ${#identity_display} -gt 23 ]]; then
+                identity_display="...${identity_display: -20}"
+            fi
+
+            # 确保密钥文件字段长度一致（26字符）
+            if [[ ${#identity_display} -gt 26 ]]; then
+                identity_display="${identity_display:0:26}"
+            fi
+
+            # 数据行：使用与分隔线相同的格式化
+            printf "%-16s %-13s %-19s %-7s %-26s %-13s\n" \
+                " $alias" "$user" "$host" "$port" "$identity_display" "$short_time"
+        fi
+    done < "$config_file"
+}
+
+# =============================================================================
+# SSH 转发模块
+# =============================================================================
+
+# SSH参数转发机制
+forward_to_ssh() {
+    local args=("$@")
+
+    # 检查第一个参数是否为保存的别名
+    if [[ $# -gt 0 ]] && is_saved_alias "$1"; then
+        # 使用保存的配置连接
+        success_msg "正在使用别名连接: $1"
+    else
+        # 检查是否为标准SSH连接
+        if [[ $# -eq 0 ]]; then
+            show_help
+            return
+        fi
+    fi
+
+    # 直接转发所有参数给原生SSH
+    ssh "${args[@]}"
+    local exit_code=$?
+
+    # 如果SSH连接失败，提供友好的错误提示
+    if [[ $exit_code -ne 0 ]]; then
+        error_exit $E_NETWORK_ERROR "SSH连接失败，退出码: $exit_code"
+    fi
+
+    return $exit_code
+}
+
+# =============================================================================
+# 自动更新模块
+# =============================================================================
+
+# 网络连接检查
+check_network_connectivity() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -s --connect-timeout 5 --max-time 10 "https://api.github.com" >/dev/null 2>&1
+        return $?
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --timeout=10 --tries=1 "https://api.github.com" -O /dev/null 2>&1
+        return $?
+    else
+        return 1
+    fi
+}
+
+# HTTP 请求函数
+http_request() {
+    local url="$1"
+    local timeout="${2:-$NETWORK_TIMEOUT}"
+    local user_agent="${3:-MySSH-Update/$MYSSH_VERSION}"
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -s -m "$timeout" \
+             -H "User-Agent: $user_agent" \
+             -H "Accept: application/vnd.github.v3+json" \
+             "$url" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --timeout="$timeout" \
+             --user-agent="$user_agent" \
+             --header="Accept: application/vnd.github.v3+json" \
+             -O - "$url" 2>/dev/null
+    else
+        return 1
+    fi
+}
+
+# 获取远程版本信息
+get_remote_version() {
+    local response
+
+    # 首先尝试从 releases API 获取（推荐方式）
+    response=$(http_request "$GITHUB_API" "$NETWORK_TIMEOUT")
+    if [[ $? -eq 0 && -n "$response" && "$response" != *"Not Found"* ]]; then
+        # 提取版本号
+        echo "$response" | grep '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/'
+        return 0
+    fi
+
+    # 如果没有 release，尝试从 tags API 获取
+    local tags_api="https://api.github.com/repos/${GITHUB_REPO}/tags"
+    response=$(http_request "$tags_api" "$NETWORK_TIMEOUT")
+    if [[ $? -eq 0 && -n "$response" && "$response" != *"Not Found"* ]]; then
+        # 获取最新的 tag
+        echo "$response" | grep '"name"' | head -1 | sed 's/.*"name": *"\([^"]*\)".*/\1/'
+        return 0
+    fi
+
+    return 1
+}
+
+# 获取下载URL
+get_download_url() {
+    local version="$1"
+    echo "${GITHUB_BASE_URL}/archive/refs/tags/${version}.tar.gz"
+}
+
+# 版本比较函数
+version_compare() {
+    local version1="$1"
+    local version2="$2"
+
+    # 移除 'v' 前缀
+    local v1=${version1#v}
+    local v2=${version2#v}
+
+    # 分割版本号
+    IFS='.' read -ra v1_parts <<< "$v1"
+    IFS='.' read -ra v2_parts <<< "$v2"
+
+    # 补齐版本号位数
+    while [[ ${#v1_parts[@]} -lt 3 ]]; do
+        v1_parts+=(0)
+    done
+    while [[ ${#v2_parts[@]} -lt 3 ]]; do
+        v2_parts+=(0)
+    done
+
+    # 逐级比较
+    for i in {0..2}; do
+        local part1=${v1_parts[i]:-0}
+        local part2=${v2_parts[i]:-0}
+
+        if [[ $part1 -lt $part2 ]]; then
+            echo -1  # version1 < version2
+            return 0
+        elif [[ $part1 -gt $part2 ]]; then
+            echo 1   # version1 > version2
+            return 0
+        fi
+    done
+
+    echo 0  # version1 == version2
+    return 0
+}
+
+# 检查是否需要更新
+version_update_needed() {
+    local current="$1"
+    local latest="$2"
+
+    local result
+    result=$(version_compare "$current" "$latest")
+
+    # result 为 -1 表示需要更新
+    [[ $result -eq -1 ]]
+}
+
+# 缓存管理函数
+read_version_cache() {
+    local cache_file="$UPDATE_CACHE_FILE"
+    local cache_timeout="${1:-$UPDATE_CHECK_INTERVAL}"
+
+    if [[ -f "$cache_file" ]]; then
+        local cache_content
+        cache_content=$(cat "$cache_file" 2>/dev/null)
+
+        if [[ -n "$cache_content" ]]; then
+            local cache_time
+            cache_time=$(echo "$cache_content" | cut -d'|' -f1)
+            local current_time
+            current_time=$(date +%s)
+
+            # 检查缓存是否过期
+            if [[ $((current_time - cache_time)) -lt $cache_timeout ]]; then
+                echo "$cache_content" | cut -d'|' -f2
+                return 0
+            fi
+        fi
+    fi
+
+    return 1  # 缓存无效或过期
+}
+
+# 写入版本缓存
+write_version_cache() {
+    local version="$1"
+    local current_time
+    current_time=$(date +%s)
+
+    mkdir -p "$(dirname "$UPDATE_CACHE_FILE")"
+    echo "$current_time|$version|github_api" > "$UPDATE_CACHE_FILE"
+    chmod 600 "$UPDATE_CACHE_FILE" 2>/dev/null
+}
+
+# 备份管理函数
+create_backup() {
+    local target_file="$1"
+    local backup_name="${2:-myssh_backup}"
+
+    if [[ ! -f "$target_file" ]]; then
+        echo "警告: 目标文件不存在: $target_file"
+        return 1
+    fi
+
+    # 确保备份目录存在
+    mkdir -p "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR" 2>/dev/null
+
+    # 生成备份文件名
+    local timestamp
+    timestamp=$(date "+%Y%m%d_%H%M%S")
+    local backup_file="$BACKUP_DIR/${backup_name}_${timestamp}"
+
+    # 执行备份
+    cp -p "$target_file" "$backup_file"
+    chmod 600 "$backup_file" 2>/dev/null
+
+    echo "备份已创建: $backup_file"
+    echo "$backup_file"
+
+    # 清理旧备份
+    cleanup_old_backups
+}
+
+# 清理旧备份
+cleanup_old_backups() {
+    if [[ -d "$BACKUP_DIR" ]]; then
+        # 保留最新的 MAX_BACKUPS 个备份
+        ls -t "$BACKUP_DIR"/myssh_backup_* 2>/dev/null | tail -n +$((MAX_BACKUPS + 1)) | xargs rm -f 2>/dev/null
+    fi
+}
+
+# 原子性文件替换
+atomic_file_replace() {
+    local source_file="$1"
+    local target_file="$2"
+
+    # 验证源文件
+    if [[ ! -f "$source_file" ]]; then
+        echo "错误: 源文件不存在: $source_file"
+        return 1
+    fi
+
+    # 创建临时文件
+    local temp_file
+    temp_file=$(mktemp "$(dirname "$target_file")/temp_XXXXXX" 2>/dev/null)
+
+    if [[ -z "$temp_file" ]]; then
+        echo "错误: 无法创建临时文件"
+        return 1
+    fi
+
+    # 复制到临时文件
+    cp "$source_file" "$temp_file"
+    chmod 755 "$temp_file"
+
+    # 原子性替换
+    mv "$temp_file" "$target_file"
+
+    echo "文件替换完成: $target_file"
+}
+
+# 验证源码完整性
+validate_source_code() {
+    local source_dir="$1"
+
+    # 检查必要文件是否存在
+    local required_files=("src/myssh" "setup.sh")
+    for file in "${required_files[@]}"; do
+        if [[ ! -f "$source_dir/$file" ]]; then
+            echo "错误: 缺少必要文件: $file"
+            return 1
+        fi
+    done
+
+    # 验证 myssh 脚本语法
+    if bash -n "$source_dir/src/myssh" 2>/dev/null; then
+        return 0
+    else
+        echo "错误: myssh 脚本语法错误"
+        return 1
+    fi
+}
+
+# 回滚更新
+rollback_update() {
+    local backup_file="$1"
+    local target_file="$2"
+
+    if [[ -f "$backup_file" && -f "$target_file" ]]; then
+        echo "正在回滚到备份版本..."
+        atomic_file_replace "$backup_file" "$target_file"
+        echo "回滚完成"
+        return 0
+    else
+        echo "错误: 无法执行回滚，备份文件或目标文件不存在"
+        return 1
+    fi
+}
+
+# 验证安装
+verify_myssh_installation() {
+    local myssh_path
+    myssh_path=$(command -v myssh)
+
+    if [[ -z "$myssh_path" ]]; then
+        echo "错误: 无法找到 myssh 命令"
+        return 1
+    fi
+
+    # 检查版本信息
+    local version_output
+    version_output=$("$myssh_path" --version 2>/dev/null)
+
+    if [[ -n "$version_output" ]]; then
+        echo "验证成功: myssh 功能正常"
+        return 0
+    else
+        echo "错误: myssh 功能验证失败"
+        return 1
+    fi
+}
+
+# 下载文件
+download_file() {
+    local url="$1"
+    local output_file="$2"
+
+    echo "正在下载: $url"
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -L --progress-bar -o "$output_file" "$url" 2>/dev/null
+        return $?
+    elif command -v wget >/dev/null 2>&1; then
+        wget --progress=bar -O "$output_file" "$url" 2>/dev/null
+        return $?
+    else
+        echo "错误: 未找到可用的下载工具"
+        return 1
+    fi
+}
+
+# 用户确认更新
+confirm_update() {
+    local current_version="$1"
+    local remote_version="$2"
+
+    echo ""
+    echo "发现新版本: $remote_version (当前: $current_version)"
+    echo "是否要更新? [Y/n]:"
+    echo -n "> "
+
+    read -r confirm
+    case "$confirm" in
+        ""|[Yy]|[Yy][Ee][Ss])
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# 检查更新权限
+check_update_permissions() {
+    local myssh_path
+    myssh_path=$(command -v myssh)
+
+    if [[ -z "$myssh_path" ]]; then
+        echo "错误: 无法找到 myssh 安装路径"
+        return 1
+    fi
+
+    local install_dir
+    install_dir=$(dirname "$myssh_path")
+
+    # 检查目录写权限
+    if [[ ! -w "$install_dir" ]]; then
+        echo "错误: 没有安装目录的写权限: $install_dir"
+        echo "请使用 sudo 运行或检查权限设置"
+        return 1
+    fi
+
+    return 0
+}
+
+# 检查更新
+check_for_updates() {
+    local force_check="$1"
+
+    echo "正在检查更新..."
+
+    # 检查权限
+    if ! check_update_permissions; then
+        return $E_PERMISSION_ERROR
+    fi
+
+    # 检查缓存是否有效
+    if [[ "$force_check" != "true" ]]; then
+        local cached_version
+        cached_version=$(read_version_cache)
+        if [[ -n "$cached_version" ]]; then
+            if version_update_needed "$MYSSH_VERSION" "$cached_version"; then
+                echo "发现新版本: $cached_version (当前: $MYSSH_VERSION)"
+                return 1  # 需要更新
+            else
+                echo "当前已是最新版本: $MYSSH_VERSION"
+                return 0  # 无需更新
+            fi
+        fi
+    fi
+
+    # 网络连接检查
+    if ! check_network_connectivity; then
+        echo "网络连接不可用，无法检查更新"
+        return $E_NETWORK_ERROR
+    fi
+
+    # 获取远程版本
+    local remote_version
+    remote_version=$(get_remote_version)
+    if [[ -z "$remote_version" ]]; then
+        echo "无法获取远程版本信息"
+        return $E_NETWORK_ERROR
+    fi
+
+    # 更新缓存
+    write_version_cache "$remote_version"
+
+    # 版本比较
+    if version_update_needed "$MYSSH_VERSION" "$remote_version"; then
+        echo "发现新版本: $remote_version (当前: $MYSSH_VERSION)"
+        return 1  # 需要更新
+    else
+        echo "当前已是最新版本: $MYSSH_VERSION"
+        return 0  # 无需更新
+    fi
+}
+
+# 执行更新
+perform_myssh_update() {
+    local check_only="$1"
+    local force_update="$2"
+
+    echo "正在检查 MySSH 程序更新..."
+
+    # 检查权限
+    if ! check_update_permissions; then
+        return $E_PERMISSION_ERROR
+    fi
+
+    # 获取本地版本
+    local local_version="$MYSSH_VERSION"
+    echo "本地版本: $local_version"
+
+    # 获取远程版本
+    local remote_version
+    remote_version=$(get_remote_version)
+    if [[ -z "$remote_version" ]]; then
+        echo "无法获取远程版本信息"
+        return $E_NETWORK_ERROR
+    fi
+
+    echo "远程版本: $remote_version"
+
+    # 版本比较
+    if version_update_needed "$local_version" "$remote_version" || [[ "$force_update" == "true" ]]; then
+        if [[ "$check_only" == "true" ]]; then
+            echo "发现新版本: $remote_version"
+            return $E_UPDATE_SUCCESS
+        fi
+
+        # 确认更新
+        if ! confirm_update "$local_version" "$remote_version"; then
+            echo "用户取消更新"
+            return $E_UPDATE_NOT_NEEDED
+        fi
+
+        # 执行实际更新
+        execute_update_process "$local_version" "$remote_version"
+    else
+        echo "当前已是最新版本"
+        return $E_UPDATE_SUCCESS
+    fi
+}
+
+# 执行更新流程
+execute_update_process() {
+    local current_version="$1"
+    local target_version="$2"
+
+    echo "正在更新 MySSH 程序..."
+    echo "从版本 $current_version 更新到 $target_version"
+
+    # 创建工作目录
+    local work_dir
+    work_dir=$(mktemp -d 2>/dev/null)
+    if [[ -z "$work_dir" ]]; then
+        echo "错误: 无法创建临时工作目录"
+        return $E_UPDATE_ERROR
+    fi
+
+    # 获取下载 URL
+    local download_url
+    download_url=$(get_download_url "$target_version")
+    local archive_file="$work_dir/myssh_${target_version}.tar.gz"
+
+    # 下载源码
+    if ! download_file "$download_url" "$archive_file"; then
+        rm -rf "$work_dir"
+        echo "下载失败"
+        return $E_DOWNLOAD_ERROR
+    fi
+
+    # 解压源码
+    local extract_dir="$work_dir/extracted"
+    mkdir -p "$extract_dir"
+
+    if ! tar -xzf "$archive_file" -C "$extract_dir" 2>/dev/null; then
+        rm -rf "$work_dir"
+        echo "解压失败"
+        return $E_VERIFY_ERROR
+    fi
+
+    # 验证解压内容
+    local source_dir
+    source_dir=$(find "$extract_dir" -type d -name "MySSH-*" | head -1)
+    if [[ ! -d "$source_dir" ]]; then
+        rm -rf "$work_dir"
+        echo "源码目录验证失败"
+        return $E_VERIFY_ERROR
+    fi
+
+    # 验证源码完整性
+    if ! validate_source_code "$source_dir"; then
+        rm -rf "$work_dir"
+        echo "源码完整性验证失败"
+        return $E_VERIFY_ERROR
+    fi
+
+    # 备份当前安装
+    local current_myssh
+    current_myssh=$(command -v myssh)
+    local backup_file
+    backup_file=$(create_backup "$current_myssh" "myssh_program")
+
+    # 安装新版本
+    if install_new_version "$source_dir" "$current_myssh"; then
+        # 验证安装
+        if verify_myssh_installation; then
+            echo "MySSH 更新完成!"
+            echo "新版本: $target_version"
+
+            # 清理工作目录
+            rm -rf "$work_dir"
+
+            return $E_UPDATE_SUCCESS
+        else
+            echo "新版本验证失败，正在回滚..."
+            rollback_update "$backup_file" "$current_myssh"
+            rm -rf "$work_dir"
+            return $E_ROLLBACK_ERROR
+        fi
+    else
+        echo "安装失败，正在回滚..."
+        rollback_update "$backup_file" "$current_myssh"
+        rm -rf "$work_dir"
+        return $E_ROLLBACK_ERROR
+    fi
+}
+
+# 安装新版本
+install_new_version() {
+    local source_dir="$1"
+    local target_file="$2"
+
+    local new_myssh="$source_dir/src/myssh"
+
+    if [[ ! -f "$new_myssh" ]]; then
+        echo "错误: 源码中找不到 myssh 文件"
+        return 1
+    fi
+
+    echo "正在安装新版本..."
+
+    # 原子性替换
+    atomic_file_replace "$new_myssh" "$target_file"
+
+    return $?
+}
+
+# 处理更新命令
+handle_update_command() {
+    local check_only="$1"
+    local force_update="$2"
+
+    # 执行更新
+    perform_myssh_update "$check_only" "$force_update"
+    local result=$?
+
+    # 处理结果
+    case $result in
+        $E_UPDATE_SUCCESS)
+            if [[ "$check_only" == "true" ]]; then
+                echo "检查完成"
+            else
+                echo "更新完成!"
+            fi
+            ;;
+        $E_UPDATE_NOT_NEEDED)
+            echo "无需更新"
+            ;;
+        $E_NETWORK_ERROR)
+            echo "网络错误，请稍后重试"
+            ;;
+        $E_PERMISSION_ERROR)
+            echo "权限错误，请检查安装目录权限或使用 sudo"
+            ;;
+        $E_DOWNLOAD_ERROR)
+            echo "下载失败，请检查网络连接"
+            ;;
+        $E_VERIFY_ERROR)
+            echo "文件验证失败，请稍后重试"
+            ;;
+        $E_ROLLBACK_ERROR)
+            echo "回滚失败，请手动检查"
+            ;;
+        $E_UPDATE_ERROR)
+            echo "更新失败，请稍后重试"
+            ;;
+        *)
+            echo "更新失败 (错误码: $result)"
+            ;;
+    esac
+
+    exit $result
+}
+
+# =============================================================================
+# 用户界面模块
+# =============================================================================
+
+# 显示帮助信息
+show_help() {
+    # 获取配置文件路径用于显示
+    local path_info
+    path_info=$(get_config_paths)
+    local config_file=$(echo "$path_info" | cut -d':' -f2)
+
+    printf '%bmyssh - SSH 配置管理工具 v%b%b\n\n' "$BLUE" "$MYSSH_VERSION" "$NC"
+    printf '%b用法:%b\n' "$YELLOW" "$NC"
+    printf '  myssh --add                    添加新的 SSH 配置\n'
+    printf '  myssh <别名>                  使用别名连接服务器\n'
+    printf '  myssh [SSH_OPTIONS] [USER@]HOSTNAME [COMMAND]  完全兼容SSH命令\n'
+    printf '  myssh --list                  列出所有保存的配置\n'
+    printf '  myssh --remove <别名>         删除指定配置\n'
+    printf '  myssh --help                  显示此帮助信息\n'
+    printf '  myssh --version               显示版本信息\n'
+    printf '  myssh --test                  运行自检测试\n'
+    printf '  myssh --update                检查并应用更新\n'
+    printf '  myssh --update --check        仅检查版本更新\n'
+    printf '  myssh --update --force        强制更新到最新版本\n\n'
+    printf '%bSSH兼容示例:%b\n' "$YELLOW" "$NC"
+    printf '  myssh user@hostname           基本 SSH 连接\n'
+    printf '  myssh -p 2222 user@hostname   指定端口连接\n'
+    printf '  myssh -i key.pem user@host    使用密钥文件\n'
+    printf '  myssh -L 8080:localhost:80 user@host  端口转发\n'
+    printf '  myssh user@hostname "ls -la"  执行远程命令\n\n'
+    printf '%b配置管理示例:%b\n' "$YELLOW" "$NC"
+    printf '  myssh --add                   添加新配置\n'
+    printf '  myssh GPU                     使用别名连接\n'
+    printf '  myssh --list                  查看所有配置\n'
+    printf '  myssh --remove GPU            删除配置\n\n'
+    printf '%b配置文件位置:%b\n' "$YELLOW" "$NC"
+    printf '  自定义配置: %s\n' "$config_file"
+    printf '  SSH配置:   %s\n' "$SSH_CONFIG_FILE"
+}
+
+# 显示版本信息
+show_version() {
+    echo "myssh version $MYSSH_VERSION"
+    echo "SSH配置管理工具"
+    echo "完全兼容原生SSH命令"
+}
+
+# 运行自检测试
+run_self_test() {
+    echo -e "${BLUE}运行 myssh 自检测试...${NC}"
+
+    local test_passed=0
+    local test_failed=0
+
+    # 测试配置环境
+    echo "测试配置环境..."
+    if init_config_env; then
+        success_msg "配置环境初始化成功"
+        ((test_passed++))
+    else
+        error_exit $E_UNKNOWN_ERROR "配置环境初始化失败"
+        ((test_failed++))
+    fi
+
+    # 测试输入验证
+    echo "测试输入验证..."
+    local alias_test=$(sanitize_input "test_alias_123" "alias")
+    if [[ "$alias_test" == "test_alias_123" ]]; then
+        success_msg "别名验证测试通过"
+        ((test_passed++))
+    else
+        warning_msg "别名验证测试失败"
+        ((test_failed++))
+    fi
+
+    local hostname_test=$(sanitize_input "test.example.com" "hostname")
+    if [[ "$hostname_test" == "test.example.com" ]]; then
+        success_msg "主机名验证测试通过"
+        ((test_passed++))
+    else
+        warning_msg "主机名验证测试失败"
+        ((test_failed++))
+    fi
+
+    local port_test=$(sanitize_input "2222" "port")
+    if [[ "$port_test" == "2222" ]]; then
+        success_msg "端口验证测试通过"
+        ((test_passed++))
+    else
+        warning_msg "端口验证测试失败"
+        ((test_failed++))
+    fi
+
+    # 测试命令路由
+    echo "测试命令路由..."
+    if is_myssh_command "--add"; then
+        success_msg "命令路由测试通过"
+        ((test_passed++))
+    else
+        warning_msg "命令路由测试失败"
+        ((test_failed++))
+    fi
+
+    # 测试总结
+    echo ""
+    echo -e "${BLUE}测试完成${NC}"
+    echo "通过: $test_passed, 失败: $test_failed"
+
+    if [[ $test_failed -eq 0 ]]; then
+        success_msg "所有测试通过，myssh 运行正常"
+        return 0
+    else
+        warning_msg "有 $test_failed 个测试失败，但 myssh 仍可正常使用"
+        return 1
+    fi
+}
+
+# =============================================================================
+# 主程序
+# =============================================================================
+
+# 处理myssh特定命令
+handle_myssh_command() {
+    local cmd="$1"
+
+    case "$cmd" in
+        --add)
+            init_config_env
+            add_ssh_config
+            ;;
+        --list)
+            init_config_env
+            list_configs
+            ;;
+        --remove)
+            init_config_env
+            remove_config "$2"
+            ;;
+        --help|"")
+            show_help
+            ;;
+        --version)
+            show_version
+            ;;
+        --test)
+            init_config_env
+            run_self_test
+            ;;
+        --update)
+            handle_update_command false false
+            ;;
+        --update-check)
+            handle_update_command true false
+            ;;
+        --update-force)
+            handle_update_command false true
+            ;;
+        *)
+            error_exit $E_INVALID_ARGS "未知选项: $cmd"
+            echo "使用 'myssh --help' 查看帮助信息"
+            ;;
+    esac
+}
+
+# 主程序入口
+main() {
+    # 初始化配置环境（仅在需要时）
+
+    # 检查是否为 myssh 特定命令
+    if is_myssh_command "$1"; then
+        handle_myssh_command "$@"
+    else
+        # 转发到原生 SSH
+        forward_to_ssh "$@"
+    fi
+}
+
+# 脚本入口点
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

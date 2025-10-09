@@ -8,8 +8,26 @@ ehthumbs.db
 Thumbs.db
 
 # MySSH 生成的文件
-test_install/
 *.myssh_backup
+*.myssh_uninstall_backup
+
+# 开发环境文件
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# 测试生成的临时文件
+*_temp.md
+*_backup
+
+# Claude Code 相关文件
+.claude/
+CLAUDE.md
+CLAUDE-*.md
 
 # 临时文件
 *.tmp

@@ -187,7 +187,7 @@ should_use_alias() {
 #### 1.1 自定义配置文件 (~/.myssh_config)
 ```
 # 格式: alias|user|host|port|identity_file|created_time|last_used
-GPU|s514-2|162.105.183.233|2621||2025-01-01|2025-01-15
+GPU|example-user|203.0.113.10|2621||2025-01-01|2025-01-15
 Server|root|192.168.1.100|22|~/.ssh/server_key|2025-01-02|2025-01-14
 ```
 
@@ -195,8 +195,8 @@ Server|root|192.168.1.100|22|~/.ssh/server_key|2025-01-02|2025-01-14
 ```
 # myssh: GPU
 Host GPU
-    HostName 162.105.183.233
-    User s514-2
+    HostName 203.0.113.10
+    User example-user
     Port 2621
     # IdentityFile ~/.ssh/id_rsa
 # End myssh: GPU
@@ -209,8 +209,8 @@ Host GPU
 declare -A CONFIG_RECORD
 CONFIG_RECORD=(
     ["alias"]="GPU"
-    ["user"]="s514-2"
-    ["host"]="162.105.183.233"
+    ["user"]="example-user"
+    ["host"]="203.0.113.10"
     ["port"]="2621"
     ["identity_file"]=""
     ["created_time"]="2025-01-01"
