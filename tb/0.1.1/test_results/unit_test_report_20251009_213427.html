@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>MySSH 0.1.1 单元测试报告</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .header { background-color: #f0f0f0; padding: 10px; border-radius: 5px; }
+        .summary { margin: 20px 0; }
+        .pass { color: green; }
+        .fail { color: red; }
+        .skip { color: orange; }
+        table { border-collapse: collapse; width: 100%; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th { background-color: #f2f2f2; }
+        .log-content { background-color: #f9f9f9; padding: 10px; border-radius: 5px; font-family: monospace; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>MySSH 0.1.1 单元测试报告</h1>
+        <p>生成时间: 2025年10月 9日 星期四 21时34分27秒 CST</p>
+    </div>
+    
+    <div class="summary">
+        <h2>测试摘要</h2>
+        <p>总测试数: 6</p>
+        <p class="pass">通过: 6</p>
+        <p class="fail">失败: 0</p>
+        <p class="skip">跳过: 0</p>
+        <p>成功率: 100.00%</p>
+    </div>
+    
+    <div class="details">
+        <h2>系统信息</h2>
+        <div class="log-content">=== 系统信息 ===
+操作系统: Darwin
+版本: 24.6.0
+架构: arm64
+Shell: /bin/zsh
+Bash 版本: GNU bash, version 3.2.57(1)-release (arm64-apple-darwin24)
+=== 网络工具 ===
+curl: curl 8.7.1 (x86_64-apple-darwin24.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.64.0
+wget: Not available
+git: git version 2.39.5 (Apple Git-154)
+=== 文件工具 ===
+tar: bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8 
+sha256sum: sha256sum (Darwin) 1.0
+openssl: OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)</div>
+        
+        <h2>详细日志</h2>
+        <div class="log-content">[0;34m[2025-10-09 21:34:25] INFO: 开始 MySSH 0.1.1 单元测试套件[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试时间: 2025年10月 9日 星期四 21时34分25秒 CST[0m
+=== 系统信息 ===
+操作系统: Darwin
+版本: 24.6.0
+架构: arm64
+Shell: /bin/zsh
+Bash 版本: GNU bash, version 3.2.57(1)-release (arm64-apple-darwin24)
+=== 网络工具 ===
+curl: curl 8.7.1 (x86_64-apple-darwin24.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.64.0
+wget: Not available
+git: git version 2.39.5 (Apple Git-154)
+=== 文件工具 ===
+tar: bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8 
+sha256sum: sha256sum (Darwin) 1.0
+openssl: OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)
+
+[0;34m[2025-10-09 21:34:25] INFO: === 单元测试开始 ===[0m
+[0;34m[2025-10-09 21:34:25] INFO: Running test: 版本比较功能测试[0m
+[0;34m[2025-10-09 21:34:25] INFO: 开始版本比较功能测试[0m
+[0;34m[2025-10-09 21:34:25] INFO: 开始版本比较功能测试[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.1.1 (期望: older)[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.1.1 (期望: older)[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 比 v0.1.1 旧[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 比 v0.1.1 旧[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.1 vs v0.1.0 (期望: newer)[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.1 vs v0.1.0 (期望: newer)[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.1 比 v0.1.0 新[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.1 比 v0.1.0 新[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.1.0 (期望: equal)[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.1.0 (期望: equal)[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 与 v0.1.0 相等[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 与 v0.1.0 相等[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.2.0 (期望: older)[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.2.0 (期望: older)[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 比 v0.2.0 旧[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 比 v0.2.0 旧[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.1.1-beta (期望: newer)[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试版本比较: v0.1.0 vs v0.1.1-beta (期望: newer)[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 比 v0.1.1-beta 新[0m
+[0;34m[2025-10-09 21:34:25] INFO: ✓ v0.1.0 比 v0.1.1-beta 新[0m
+[0;32m[2025-10-09 21:34:25] SUCCESS: ✓ PASS: 版本比较功能测试[0m
+[0;34m[2025-10-09 21:34:25] INFO: Running test: 网络功能测试[0m
+[0;34m[2025-10-09 21:34:25] INFO: 开始网络功能测试[0m
+[0;34m[2025-10-09 21:34:25] INFO: 开始网络功能测试[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试网络连接: https://api.github.com[0m
+[0;34m[2025-10-09 21:34:25] INFO: 测试网络连接: https://api.github.com[0m
+[0;32m[2025-10-09 21:34:26] SUCCESS: ✓ 网络连接正常: https://api.github.com[0m
+[0;32m[2025-10-09 21:34:26] SUCCESS: ✓ 网络连接正常: https://api.github.com[0m
+[0;34m[2025-10-09 21:34:26] INFO: 测试网络连接: https://raw.githubusercontent.com[0m
+[0;34m[2025-10-09 21:34:26] INFO: 测试网络连接: https://raw.githubusercontent.com[0m
+[0;32m[2025-10-09 21:34:26] SUCCESS: ✓ 网络连接正常: https://raw.githubusercontent.com[0m
+[0;32m[2025-10-09 21:34:26] SUCCESS: ✓ 网络连接正常: https://raw.githubusercontent.com[0m
+[0;34m[2025-10-09 21:34:26] INFO: 测试网络连接: https://github.com[0m
+[0;34m[2025-10-09 21:34:26] INFO: 测试网络连接: https://github.com[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 网络连接正常: https://github.com[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 网络连接正常: https://github.com[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ PASS: 网络功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: Running test: 文件操作测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始文件操作测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始文件操作测试[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置目录存在: /Users/ruan/Library/Application Support/myssh[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置目录存在: /Users/ruan/Library/Application Support/myssh[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置文件存在: /Users/ruan/Library/Application Support/myssh/config[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置文件存在: /Users/ruan/Library/Application Support/myssh/config[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置文件权限正确: 600[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置文件权限正确: 600[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 配置文件存在: /Users/ruan/.ssh/config[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 配置文件存在: /Users/ruan/.ssh/config[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 配置文件包含 MySSH 配置[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 配置文件包含 MySSH 配置[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ PASS: 文件操作测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: Running test: 安全功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始安全功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始安全功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试输入验证功能[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试输入验证功能[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: ../../../etc/passwd[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: ../../../etc/passwd[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: test|rm -rf /[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: test|rm -rf /[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: test;curl evil.com[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: test;curl evil.com[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: test$(cat /etc/passwd)[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试危险输入: test$(cat /etc/passwd)[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: ✓ 危险输入被正确识别和处理[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试文件权限控制[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试文件权限控制[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置目录权限正确: 700[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置目录权限正确: 700[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ PASS: 安全功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: Running test: MySSH 基础功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始 MySSH 基础功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始 MySSH 基础功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试版本信息显示[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试版本信息显示[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 版本信息显示正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 版本信息显示正常[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试帮助信息显示[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试帮助信息显示[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 帮助信息显示正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 帮助信息显示正常[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试配置列表功能[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试配置列表功能[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置列表功能正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 配置列表功能正常[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试自检功能[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试自检功能[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 自检功能正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ 自检功能正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ PASS: MySSH 基础功能测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: Running test: SSH 命令转发测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始 SSH 命令转发测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 开始 SSH 命令转发测试[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试 SSH 命令参数转发[0m
+[0;34m[2025-10-09 21:34:27] INFO: 测试 SSH 命令参数转发[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 基本连接参数转发正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 基本连接参数转发正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 端口参数转发正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 端口参数转发正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 密钥参数转发正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ SSH 密钥参数转发正常[0m
+[0;32m[2025-10-09 21:34:27] SUCCESS: ✓ PASS: SSH 命令转发测试[0m
+
+[0;34m[2025-10-09 21:34:27] INFO: === 单元测试完成 ===[0m
+=== 系统信息 ===
+操作系统: Darwin
+版本: 24.6.0
+架构: arm64
+Shell: /bin/zsh
+Bash 版本: GNU bash, version 3.2.57(1)-release (arm64-apple-darwin24)
+=== 网络工具 ===
+curl: curl 8.7.1 (x86_64-apple-darwin24.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.64.0
+wget: Not available
+git: git version 2.39.5 (Apple Git-154)
+=== 文件工具 ===
+tar: bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8 
+sha256sum: sha256sum (Darwin) 1.0
+openssl: OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)</div>
+    </div>
+</body>
+</html>
