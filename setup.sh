@@ -31,7 +31,7 @@ else
 fi
 
 # 版本信息
-readonly MYSSH_VERSION="0.1.1"
+readonly MYSSH_VERSION="0.1.2"
 readonly SCRIPT_NAME="myssh"
 
 # =============================================================================
