@@ -2,7 +2,7 @@
 
 # =============================================================================
 # myssh - SSH 配置管理工具
-# 版本: 1.0.0
+# 版本: 0.1.1
 # 描述: 简化 SSH 连接管理，完全兼容原生 SSH 命令
 # 作者: Claude Code Assistant
 # =============================================================================
@@ -12,10 +12,23 @@
 # =============================================================================
 
 # 版本信息
-readonly MYSSH_VERSION="0.1.0"
+readonly MYSSH_VERSION="0.1.1"
 
 # SSH配置文件路径
 readonly SSH_CONFIG_FILE="$HOME/.ssh/config"
+
+# GitHub 更新相关配置
+readonly GITHUB_REPO="Ruan-PKU/MySSH"
+readonly GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
+readonly GITHUB_BASE_URL="https://github.com/${GITHUB_REPO}"
+
+# 更新缓存和备份配置
+UPDATE_CACHE_FILE="$HOME/.myssh_update_cache"
+UPDATE_LOG_FILE="$HOME/.myssh_update.log"
+BACKUP_DIR="$HOME/.myssh_backups"
+UPDATE_CHECK_INTERVAL=604800  # 7天（秒）
+MAX_BACKUPS=5
+NETWORK_TIMEOUT=10  # 秒
 
 # 错误码定义
 readonly E_SUCCESS=0
@@ -23,6 +36,12 @@ readonly E_INVALID_ARGS=1
 readonly E_CONFIG_NOT_FOUND=2
 readonly E_PERMISSION_ERROR=3
 readonly E_NETWORK_ERROR=4
+readonly E_UPDATE_ERROR=5
+readonly E_DOWNLOAD_ERROR=6
+readonly E_VERIFY_ERROR=7
+readonly E_ROLLBACK_ERROR=8
+readonly E_UPDATE_NOT_NEEDED=9
+readonly E_UPDATE_SUCCESS=10
 readonly E_UNKNOWN_ERROR=99
 
 # 颜色定义 - 根据环境变量决定是否使用颜色
@@ -274,7 +293,7 @@ is_myssh_command() {
     local cmd="$1"
 
     case "$cmd" in
-        --add|--list|--remove|--help|--version|--test)
+        --add|--list|--remove|--help|--version|--test|--update|--update-check|--update-force)
             return 0
             ;;
         *)
@@ -665,6 +684,595 @@ forward_to_ssh() {
 }
 
 # =============================================================================
+# 自动更新模块
+# =============================================================================
+
+# 网络连接检查
+check_network_connectivity() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -s --connect-timeout 5 --max-time 10 "https://api.github.com" >/dev/null 2>&1
+        return $?
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --timeout=10 --tries=1 "https://api.github.com" -O /dev/null 2>&1
+        return $?
+    else
+        return 1
+    fi
+}
+
+# HTTP 请求函数
+http_request() {
+    local url="$1"
+    local timeout="${2:-$NETWORK_TIMEOUT}"
+    local user_agent="${3:-MySSH-Update/$MYSSH_VERSION}"
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -s -m "$timeout" \
+             -H "User-Agent: $user_agent" \
+             -H "Accept: application/vnd.github.v3+json" \
+             "$url" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --timeout="$timeout" \
+             --user-agent="$user_agent" \
+             --header="Accept: application/vnd.github.v3+json" \
+             -O - "$url" 2>/dev/null
+    else
+        return 1
+    fi
+}
+
+# 获取远程版本信息
+get_remote_version() {
+    local response
+    response=$(http_request "$GITHUB_API" "$NETWORK_TIMEOUT")
+
+    if [[ $? -eq 0 && -n "$response" ]]; then
+        # 提取版本号
+        echo "$response" | grep '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/'
+    else
+        return 1
+    fi
+}
+
+# 获取下载URL
+get_download_url() {
+    local version="$1"
+    echo "${GITHUB_BASE_URL}/archive/refs/tags/${version}.tar.gz"
+}
+
+# 版本比较函数
+version_compare() {
+    local version1="$1"
+    local version2="$2"
+
+    # 移除 'v' 前缀
+    local v1=${version1#v}
+    local v2=${version2#v}
+
+    # 分割版本号
+    IFS='.' read -ra v1_parts <<< "$v1"
+    IFS='.' read -ra v2_parts <<< "$v2"
+
+    # 补齐版本号位数
+    while [[ ${#v1_parts[@]} -lt 3 ]]; do
+        v1_parts+=(0)
+    done
+    while [[ ${#v2_parts[@]} -lt 3 ]]; do
+        v2_parts+=(0)
+    done
+
+    # 逐级比较
+    for i in {0..2}; do
+        local part1=${v1_parts[i]:-0}
+        local part2=${v2_parts[i]:-0}
+
+        if [[ $part1 -lt $part2 ]]; then
+            echo -1  # version1 < version2
+            return 0
+        elif [[ $part1 -gt $part2 ]]; then
+            echo 1   # version1 > version2
+            return 0
+        fi
+    done
+
+    echo 0  # version1 == version2
+    return 0
+}
+
+# 检查是否需要更新
+version_update_needed() {
+    local current="$1"
+    local latest="$2"
+
+    local result
+    result=$(version_compare "$current" "$latest")
+
+    # result 为 -1 表示需要更新
+    [[ $result -eq -1 ]]
+}
+
+# 缓存管理函数
+read_version_cache() {
+    local cache_file="$UPDATE_CACHE_FILE"
+    local cache_timeout="${1:-$UPDATE_CHECK_INTERVAL}"
+
+    if [[ -f "$cache_file" ]]; then
+        local cache_content
+        cache_content=$(cat "$cache_file" 2>/dev/null)
+
+        if [[ -n "$cache_content" ]]; then
+            local cache_time
+            cache_time=$(echo "$cache_content" | cut -d'|' -f1)
+            local current_time
+            current_time=$(date +%s)
+
+            # 检查缓存是否过期
+            if [[ $((current_time - cache_time)) -lt $cache_timeout ]]; then
+                echo "$cache_content" | cut -d'|' -f2
+                return 0
+            fi
+        fi
+    fi
+
+    return 1  # 缓存无效或过期
+}
+
+# 写入版本缓存
+write_version_cache() {
+    local version="$1"
+    local current_time
+    current_time=$(date +%s)
+
+    mkdir -p "$(dirname "$UPDATE_CACHE_FILE")"
+    echo "$current_time|$version|github_api" > "$UPDATE_CACHE_FILE"
+    chmod 600 "$UPDATE_CACHE_FILE" 2>/dev/null
+}
+
+# 备份管理函数
+create_backup() {
+    local target_file="$1"
+    local backup_name="${2:-myssh_backup}"
+
+    if [[ ! -f "$target_file" ]]; then
+        echo "警告: 目标文件不存在: $target_file"
+        return 1
+    fi
+
+    # 确保备份目录存在
+    mkdir -p "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR" 2>/dev/null
+
+    # 生成备份文件名
+    local timestamp
+    timestamp=$(date "+%Y%m%d_%H%M%S")
+    local backup_file="$BACKUP_DIR/${backup_name}_${timestamp}"
+
+    # 执行备份
+    cp -p "$target_file" "$backup_file"
+    chmod 600 "$backup_file" 2>/dev/null
+
+    echo "备份已创建: $backup_file"
+    echo "$backup_file"
+
+    # 清理旧备份
+    cleanup_old_backups
+}
+
+# 清理旧备份
+cleanup_old_backups() {
+    if [[ -d "$BACKUP_DIR" ]]; then
+        # 保留最新的 MAX_BACKUPS 个备份
+        ls -t "$BACKUP_DIR"/myssh_backup_* 2>/dev/null | tail -n +$((MAX_BACKUPS + 1)) | xargs rm -f 2>/dev/null
+    fi
+}
+
+# 原子性文件替换
+atomic_file_replace() {
+    local source_file="$1"
+    local target_file="$2"
+
+    # 验证源文件
+    if [[ ! -f "$source_file" ]]; then
+        echo "错误: 源文件不存在: $source_file"
+        return 1
+    fi
+
+    # 创建临时文件
+    local temp_file
+    temp_file=$(mktemp "$(dirname "$target_file")/temp_XXXXXX" 2>/dev/null)
+
+    if [[ -z "$temp_file" ]]; then
+        echo "错误: 无法创建临时文件"
+        return 1
+    fi
+
+    # 复制到临时文件
+    cp "$source_file" "$temp_file"
+    chmod 755 "$temp_file"
+
+    # 原子性替换
+    mv "$temp_file" "$target_file"
+
+    echo "文件替换完成: $target_file"
+}
+
+# 验证源码完整性
+validate_source_code() {
+    local source_dir="$1"
+
+    # 检查必要文件是否存在
+    local required_files=("src/myssh" "setup.sh")
+    for file in "${required_files[@]}"; do
+        if [[ ! -f "$source_dir/$file" ]]; then
+            echo "错误: 缺少必要文件: $file"
+            return 1
+        fi
+    done
+
+    # 验证 myssh 脚本语法
+    if bash -n "$source_dir/src/myssh" 2>/dev/null; then
+        return 0
+    else
+        echo "错误: myssh 脚本语法错误"
+        return 1
+    fi
+}
+
+# 回滚更新
+rollback_update() {
+    local backup_file="$1"
+    local target_file="$2"
+
+    if [[ -f "$backup_file" && -f "$target_file" ]]; then
+        echo "正在回滚到备份版本..."
+        atomic_file_replace "$backup_file" "$target_file"
+        echo "回滚完成"
+        return 0
+    else
+        echo "错误: 无法执行回滚，备份文件或目标文件不存在"
+        return 1
+    fi
+}
+
+# 验证安装
+verify_myssh_installation() {
+    local myssh_path
+    myssh_path=$(command -v myssh)
+
+    if [[ -z "$myssh_path" ]]; then
+        echo "错误: 无法找到 myssh 命令"
+        return 1
+    fi
+
+    # 检查版本信息
+    local version_output
+    version_output=$("$myssh_path" --version 2>/dev/null)
+
+    if [[ -n "$version_output" ]]; then
+        echo "验证成功: myssh 功能正常"
+        return 0
+    else
+        echo "错误: myssh 功能验证失败"
+        return 1
+    fi
+}
+
+# 下载文件
+download_file() {
+    local url="$1"
+    local output_file="$2"
+
+    echo "正在下载: $url"
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -L --progress-bar -o "$output_file" "$url" 2>/dev/null
+        return $?
+    elif command -v wget >/dev/null 2>&1; then
+        wget --progress=bar -O "$output_file" "$url" 2>/dev/null
+        return $?
+    else
+        echo "错误: 未找到可用的下载工具"
+        return 1
+    fi
+}
+
+# 用户确认更新
+confirm_update() {
+    local current_version="$1"
+    local remote_version="$2"
+
+    echo ""
+    echo "发现新版本: $remote_version (当前: $current_version)"
+    echo "是否要更新? [Y/n]:"
+    echo -n "> "
+
+    read -r confirm
+    case "$confirm" in
+        ""|[Yy]|[Yy][Ee][Ss])
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# 检查更新权限
+check_update_permissions() {
+    local myssh_path
+    myssh_path=$(command -v myssh)
+
+    if [[ -z "$myssh_path" ]]; then
+        echo "错误: 无法找到 myssh 安装路径"
+        return 1
+    fi
+
+    local install_dir
+    install_dir=$(dirname "$myssh_path")
+
+    # 检查目录写权限
+    if [[ ! -w "$install_dir" ]]; then
+        echo "错误: 没有安装目录的写权限: $install_dir"
+        echo "请使用 sudo 运行或检查权限设置"
+        return 1
+    fi
+
+    return 0
+}
+
+# 检查更新
+check_for_updates() {
+    local force_check="$1"
+
+    echo "正在检查更新..."
+
+    # 检查权限
+    if ! check_update_permissions; then
+        return $E_PERMISSION_ERROR
+    fi
+
+    # 检查缓存是否有效
+    if [[ "$force_check" != "true" ]]; then
+        local cached_version
+        cached_version=$(read_version_cache)
+        if [[ -n "$cached_version" ]]; then
+            if version_update_needed "$MYSSH_VERSION" "$cached_version"; then
+                echo "发现新版本: $cached_version (当前: $MYSSH_VERSION)"
+                return 1  # 需要更新
+            else
+                echo "当前已是最新版本: $MYSSH_VERSION"
+                return 0  # 无需更新
+            fi
+        fi
+    fi
+
+    # 网络连接检查
+    if ! check_network_connectivity; then
+        echo "网络连接不可用，无法检查更新"
+        return $E_NETWORK_ERROR
+    fi
+
+    # 获取远程版本
+    local remote_version
+    remote_version=$(get_remote_version)
+    if [[ -z "$remote_version" ]]; then
+        echo "无法获取远程版本信息"
+        return $E_NETWORK_ERROR
+    fi
+
+    # 更新缓存
+    write_version_cache "$remote_version"
+
+    # 版本比较
+    if version_update_needed "$MYSSH_VERSION" "$remote_version"; then
+        echo "发现新版本: $remote_version (当前: $MYSSH_VERSION)"
+        return 1  # 需要更新
+    else
+        echo "当前已是最新版本: $MYSSH_VERSION"
+        return 0  # 无需更新
+    fi
+}
+
+# 执行更新
+perform_myssh_update() {
+    local check_only="$1"
+    local force_update="$2"
+
+    echo "正在检查 MySSH 程序更新..."
+
+    # 检查权限
+    if ! check_update_permissions; then
+        return $E_PERMISSION_ERROR
+    fi
+
+    # 获取本地版本
+    local local_version="$MYSSH_VERSION"
+    echo "本地版本: $local_version"
+
+    # 获取远程版本
+    local remote_version
+    remote_version=$(get_remote_version)
+    if [[ -z "$remote_version" ]]; then
+        echo "无法获取远程版本信息"
+        return $E_NETWORK_ERROR
+    fi
+
+    echo "远程版本: $remote_version"
+
+    # 版本比较
+    if version_update_needed "$local_version" "$remote_version" || [[ "$force_update" == "true" ]]; then
+        if [[ "$check_only" == "true" ]]; then
+            echo "发现新版本: $remote_version"
+            return 1
+        fi
+
+        # 确认更新
+        if ! confirm_update "$local_version" "$remote_version"; then
+            echo "用户取消更新"
+            return $E_UPDATE_NOT_NEEDED
+        fi
+
+        # 执行实际更新
+        execute_update_process "$local_version" "$remote_version"
+    else
+        echo "当前已是最新版本"
+        return $E_UPDATE_SUCCESS
+    fi
+}
+
+# 执行更新流程
+execute_update_process() {
+    local current_version="$1"
+    local target_version="$2"
+
+    echo "正在更新 MySSH 程序..."
+    echo "从版本 $current_version 更新到 $target_version"
+
+    # 创建工作目录
+    local work_dir
+    work_dir=$(mktemp -d 2>/dev/null)
+    if [[ -z "$work_dir" ]]; then
+        echo "错误: 无法创建临时工作目录"
+        return $E_UPDATE_ERROR
+    fi
+
+    # 获取下载 URL
+    local download_url
+    download_url=$(get_download_url "$target_version")
+    local archive_file="$work_dir/myssh_${target_version}.tar.gz"
+
+    # 下载源码
+    if ! download_file "$download_url" "$archive_file"; then
+        rm -rf "$work_dir"
+        echo "下载失败"
+        return $E_DOWNLOAD_ERROR
+    fi
+
+    # 解压源码
+    local extract_dir="$work_dir/extracted"
+    mkdir -p "$extract_dir"
+
+    if ! tar -xzf "$archive_file" -C "$extract_dir" 2>/dev/null; then
+        rm -rf "$work_dir"
+        echo "解压失败"
+        return $E_VERIFY_ERROR
+    fi
+
+    # 验证解压内容
+    local source_dir
+    source_dir=$(find "$extract_dir" -type d -name "MySSH-*" | head -1)
+    if [[ ! -d "$source_dir" ]]; then
+        rm -rf "$work_dir"
+        echo "源码目录验证失败"
+        return $E_VERIFY_ERROR
+    fi
+
+    # 验证源码完整性
+    if ! validate_source_code "$source_dir"; then
+        rm -rf "$work_dir"
+        echo "源码完整性验证失败"
+        return $E_VERIFY_ERROR
+    fi
+
+    # 备份当前安装
+    local current_myssh
+    current_myssh=$(command -v myssh)
+    local backup_file
+    backup_file=$(create_backup "$current_myssh" "myssh_program")
+
+    # 安装新版本
+    if install_new_version "$source_dir" "$current_myssh"; then
+        # 验证安装
+        if verify_myssh_installation; then
+            echo "MySSH 更新完成!"
+            echo "新版本: $target_version"
+
+            # 清理工作目录
+            rm -rf "$work_dir"
+
+            return $E_UPDATE_SUCCESS
+        else
+            echo "新版本验证失败，正在回滚..."
+            rollback_update "$backup_file" "$current_myssh"
+            rm -rf "$work_dir"
+            return $E_ROLLBACK_ERROR
+        fi
+    else
+        echo "安装失败，正在回滚..."
+        rollback_update "$backup_file" "$current_myssh"
+        rm -rf "$work_dir"
+        return $E_ROLLBACK_ERROR
+    fi
+}
+
+# 安装新版本
+install_new_version() {
+    local source_dir="$1"
+    local target_file="$2"
+
+    local new_myssh="$source_dir/src/myssh"
+
+    if [[ ! -f "$new_myssh" ]]; then
+        echo "错误: 源码中找不到 myssh 文件"
+        return 1
+    fi
+
+    echo "正在安装新版本..."
+
+    # 原子性替换
+    atomic_file_replace "$new_myssh" "$target_file"
+
+    return $?
+}
+
+# 处理更新命令
+handle_update_command() {
+    local check_only="$1"
+    local force_update="$2"
+
+    # 执行更新
+    perform_myssh_update "$check_only" "$force_update"
+    local result=$?
+
+    # 处理结果
+    case $result in
+        $E_UPDATE_SUCCESS)
+            if [[ "$check_only" == "true" ]]; then
+                echo "检查完成"
+            else
+                echo "更新完成!"
+            fi
+            ;;
+        $E_UPDATE_NOT_NEEDED)
+            echo "无需更新"
+            ;;
+        $E_NETWORK_ERROR)
+            echo "网络错误，请稍后重试"
+            ;;
+        $E_PERMISSION_ERROR)
+            echo "权限错误，请检查安装目录权限或使用 sudo"
+            ;;
+        $E_DOWNLOAD_ERROR)
+            echo "下载失败，请检查网络连接"
+            ;;
+        $E_VERIFY_ERROR)
+            echo "文件验证失败，请稍后重试"
+            ;;
+        $E_ROLLBACK_ERROR)
+            echo "回滚失败，请手动检查"
+            ;;
+        $E_UPDATE_ERROR)
+            echo "更新失败，请稍后重试"
+            ;;
+        *)
+            echo "更新失败 (错误码: $result)"
+            ;;
+    esac
+
+    exit $result
+}
+
+# =============================================================================
 # 用户界面模块
 # =============================================================================
 
@@ -684,7 +1292,10 @@ show_help() {
     printf '  myssh --remove <别名>         删除指定配置\n'
     printf '  myssh --help                  显示此帮助信息\n'
     printf '  myssh --version               显示版本信息\n'
-    printf '  myssh --test                  运行自检测试\n\n'
+    printf '  myssh --test                  运行自检测试\n'
+    printf '  myssh --update                检查并应用更新\n'
+    printf '  myssh --update --check        仅检查版本更新\n'
+    printf '  myssh --update --force        强制更新到最新版本\n\n'
     printf '%bSSH兼容示例:%b\n' "$YELLOW" "$NC"
     printf '  myssh user@hostname           基本 SSH 连接\n'
     printf '  myssh -p 2222 user@hostname   指定端口连接\n'
@@ -808,6 +1419,15 @@ handle_myssh_command() {
         --test)
             init_config_env
             run_self_test
+            ;;
+        --update)
+            handle_update_command false false
+            ;;
+        --update-check)
+            handle_update_command true false
+            ;;
+        --update-force)
+            handle_update_command false true
             ;;
         *)
             error_exit $E_INVALID_ARGS "未知选项: $cmd"
