@@ -24,6 +24,11 @@ __pycache__/
 *_temp.md
 *_backup
 
+# Claude Code 相关文件
+.claude/
+CLAUDE.md
+CLAUDE-*.md
+
 # 临时文件
 *.tmp
 *.temp
