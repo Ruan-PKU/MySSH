@@ -31,7 +31,7 @@ else
 fi
 
 # 版本信息
-readonly MYSSH_VERSION="1.0.0"
+readonly MYSSH_VERSION="0.1.0"
 readonly SCRIPT_NAME="myssh"
 
 # =============================================================================
@@ -442,17 +442,17 @@ install_script() {
         if [[ ! -w "$install_dir" ]]; then
             info_msg "需要管理员权限，使用 sudo..."
             sudo mkdir -p "$install_dir" || error_exit "无法创建安装目录: $install_dir"
-            sudo cp "$SCRIPT_NAME" "$install_dir/" || error_exit "复制脚本失败"
+            sudo cp "src/$SCRIPT_NAME" "$install_dir/" || error_exit "复制脚本失败"
             sudo chmod 755 "$install_dir/$SCRIPT_NAME" || error_exit "设置权限失败"
         else
             mkdir -p "$install_dir" || error_exit "无法创建安装目录: $install_dir"
-            cp "$SCRIPT_NAME" "$install_dir/" || error_exit "复制脚本失败"
+            cp "src/$SCRIPT_NAME" "$install_dir/" || error_exit "复制脚本失败"
             chmod 755 "$install_dir/$SCRIPT_NAME" || error_exit "设置权限失败"
         fi
     else
         # 用户级安装，无需sudo
         mkdir -p "$install_dir" || error_exit "无法创建安装目录: $install_dir"
-        cp "$SCRIPT_NAME" "$install_dir/" || error_exit "复制脚本失败"
+        cp "src/$SCRIPT_NAME" "$install_dir/" || error_exit "复制脚本失败"
         chmod 755 "$install_dir/$SCRIPT_NAME" || error_exit "设置权限失败"
     fi
 
@@ -486,8 +486,8 @@ do_install() {
     echo ""
 
     # 检查是否在正确目录
-    if [[ ! -f "$SCRIPT_NAME" ]]; then
-        error_exit "在当前目录中找不到 $SCRIPT_NAME 脚本"
+    if [[ ! -f "src/$SCRIPT_NAME" ]]; then
+        error_exit "在 src/ 目录中找不到 $SCRIPT_NAME 脚本"
     fi
 
     # 检查安装要求

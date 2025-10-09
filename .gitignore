@@ -8,13 +8,21 @@ ehthumbs.db
 Thumbs.db
 
 # MySSH 生成的文件
-test_install/
 *.myssh_backup
+*.myssh_uninstall_backup
 
-# 文档文件（排除在Git外）
-*需求文档.md
-*技术设计文档.md
-2025-10-08-sshmyssh-ad.txt
+# 开发环境文件
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# 测试生成的临时文件
+*_temp.md
+*_backup
 
 # 临时文件
 *.tmp
