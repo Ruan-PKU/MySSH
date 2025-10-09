@@ -1114,7 +1114,7 @@ perform_myssh_update() {
     if version_update_needed "$local_version" "$remote_version" || [[ "$force_update" == "true" ]]; then
         if [[ "$check_only" == "true" ]]; then
             echo "发现新版本: $remote_version"
-            return 1
+            return $E_UPDATE_SUCCESS
         fi
 
         # 确认更新
