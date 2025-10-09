@@ -522,9 +522,71 @@ remove_config() {
     fi
 }
 
+# 计算字符串显示宽度（处理中文字符）
+calculate_display_width() {
+    local str="$1"
+    local width=0
+
+    # 使用 wc -m 来获取字符数，但这不是显示宽度
+    # 我们需要逐个字符检查
+    local i=0
+    while [[ $i -lt ${#str} ]]; do
+        local char="${str:$i:1}"
+
+        # 使用 LANG=C 和 wc -c 来获取字节长度
+        local byte_length=$(echo -n "$char" | LC_CTYPE=C wc -c)
+        byte_length=${byte_length// /}  # 去除空格
+
+        if [[ $byte_length -eq 1 ]]; then
+            # 单字节字符，通常是ASCII
+            width=$((width + 1))
+        else
+            # 多字节字符，通常是中文或其他全角字符
+            width=$((width + 2))
+        fi
+
+        i=$((i + 1))
+    done
+
+    echo "$width"
+}
+
+# 截断字符串到指定字符数
+truncate_to_width() {
+    local str="$1"
+    local max_chars="$2"
+
+    if [[ ${#str} -le $max_chars ]]; then
+        echo "$str"
+        return
+    fi
+
+    # 如果需要截断，为省略号预留空间
+    if [[ $max_chars -gt 3 ]]; then
+        local truncated_len=$((max_chars - 3))
+        echo "${str:0:$truncated_len}..."
+    else
+        echo "${str:0:$max_chars}"
+    fi
+}
+
+# 左对齐字符串到指定字符数
+pad_string() {
+    local str="$1"
+    local target_chars="$2"
+    local current_chars=${#str}
+    local padding=$((target_chars - current_chars))
+
+    if [[ $padding -gt 0 ]]; then
+        printf "%s%*s" "$str" "$padding" ""
+    else
+        printf "%s" "$str"
+    fi
+}
+
 # 列出所有配置
 list_configs() {
-    echo -e "${BLUE}已保存的 SSH 配置:${NC}"
+    printf '%b已保存的 SSH 配置:%b\n' "$BLUE" "$NC"
     echo ""
 
     # 获取配置文件路径
@@ -538,25 +600,34 @@ list_configs() {
         return
     fi
 
-    # 表格头部
-    printf "%-15s %-15s %-20s %-8s %-20s %s\n" "别名" "用户名" "主机地址" "端口" "密钥文件" "创建时间"
-    printf "%-15s %-15s %-20s %-8s %-20s %s\n" "----" "------" "--------" "----" "--------" "--------"
+    # 基于实测数据的最终精确对齐
+    # 标题行：根据实测位置差值调整
+    printf "%-16s %-13s %-19s %-7s %-26s %-13s\n" " Label" "Username" "Host" "Port" "ID_RSA" "time    "
+    printf "%-18s %-16s %-23s %-9s %-30s %-17s\n" " 别名" "用户名" "主机地址" "端口" "密钥文件" "创建时间"
+
+    # 分隔线：使用与数据行相同的格式
+    printf "%-16s %-13s %-19s %-7s %-26s %-13s\n" " -----" "--------" "--------" "----" "--------" "--------"
 
     # 读取并显示配置
     while IFS='|' read -r alias user host port identity_file created_time last_used; do
         if [[ -n "$alias" ]]; then
-            # 截断过长的字段
-            local display_alias="${alias:0:14}"
-            local display_user="${user:0:14}"
-            local display_host="${host:0:19}"
-            local display_identity="${identity_file:-无}"
-            if [[ ${#display_identity} -gt 19 ]]; then
-                display_identity="...${display_identity: -16}"
-            fi
-            local display_created="${created_time:-未知}"
+            # 缩减创建时间格式 (YYYY-MM-DD HH:MM)
+            local short_time="${created_time:0:16}"
 
-            printf "%-15s %-15s %-20s %-8s %-20s %s\n" \
-                "$display_alias" "$display_user" "$display_host" "$port" "$display_identity" "$display_created"
+            # 处理密钥文件显示，确保显示长度一致
+            local identity_display="${identity_file:-NULL}"
+            if [[ ${#identity_display} -gt 23 ]]; then
+                identity_display="...${identity_display: -20}"
+            fi
+
+            # 确保密钥文件字段长度一致（26字符）
+            if [[ ${#identity_display} -gt 26 ]]; then
+                identity_display="${identity_display:0:26}"
+            fi
+
+            # 数据行：使用与分隔线相同的格式化
+            printf "%-16s %-13s %-19s %-7s %-26s %-13s\n" \
+                " $alias" "$user" "$host" "$port" "$identity_display" "$short_time"
         fi
     done < "$config_file"
 }
