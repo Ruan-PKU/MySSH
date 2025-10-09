@@ -252,7 +252,7 @@ show_status() {
             local myssh_path="$install_dir/myssh"
 
             if [[ -f "$myssh_path" ]]; then
-                local version=$("$myssh_path" --version 2>/dev/null | grep -o 'version [0-9.]*' | cut -d' ' -f2 || echo "未知")
+                local version=$("$myssh_path" --version 2>/dev/null | grep -o 'version [v0-9.]*' | sed 's/version v//' | cut -d' ' -f1 || echo "未知")
                 echo "  $count) $install_type 安装: $install_dir (v$version)"
             else
                 echo "  $count) $install_type 安装: $install_dir (文件缺失)"
@@ -405,7 +405,13 @@ check_installed() {
     local install_mode="$2"
 
     if [[ -f "$install_dir/$SCRIPT_NAME" ]]; then
-        local installed_version=$("$install_dir/$SCRIPT_NAME" --version 2>/dev/null | grep -o 'version [0-9.]*' | cut -d' ' -f2)
+        local installed_version=$("$install_dir/$SCRIPT_NAME" --version 2>/dev/null | grep -o 'version [v0-9.]*' | sed 's/version v//' | cut -d' ' -f1)
+
+        # 确保版本号不为空
+        if [[ -z "$installed_version" ]]; then
+            installed_version="未知"
+        fi
+
         if [[ "$installed_version" == "$MYSSH_VERSION" ]]; then
             local mode_text="用户级"
             [[ "$install_mode" == "system" ]] && mode_text="系统级"
