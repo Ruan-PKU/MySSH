@@ -168,6 +168,316 @@ safe_mktemp() {
 }
 
 # =============================================================================
+# 国际化 (i18n) 支持
+# =============================================================================
+
+readonly MYSSH_DEFAULT_LANG="zh"
+MYSSH_CURRENT_LANG="$MYSSH_DEFAULT_LANG"
+MYSSH_DEFAULT_LOCALE_LOADED=false
+
+sanitize_locale_key() {
+    local key="$1"
+    key="${key//./_}"
+    key="${key//-/_}"
+    key="${key// /_}"
+    key="${key//__/_}"
+    key=$(echo "$key" | tr '[:lower:]' '[:upper:]')
+    echo "$key"
+}
+
+normalize_lang() {
+    local lang="$1"
+    lang=$(echo "$lang" | tr '[:upper:]' '[:lower:]')
+    if [[ "$lang" == en* ]]; then
+        echo "en"
+        return 0
+    fi
+    if [[ "$lang" == zh* ]]; then
+        echo "zh"
+        return 0
+    fi
+    echo "$lang"
+}
+
+is_supported_language() {
+    local lang
+    lang=$(normalize_lang "$1")
+    case "$lang" in
+        en|zh) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+resolve_locale_dir() {
+    if [[ -n "$MYSSH_LOCALE_DIR" && -d "$MYSSH_LOCALE_DIR" ]]; then
+        echo "$MYSSH_LOCALE_DIR"
+        return 0
+    fi
+
+    local script_path="${BASH_SOURCE[0]}"
+    if [[ -z "$script_path" ]]; then
+        script_path="$0"
+    fi
+
+    local script_dir
+    script_dir=$(cd "$(dirname "$script_path")" 2>/dev/null && pwd)
+    local candidates=()
+
+    if [[ -n "$script_dir" ]]; then
+        candidates+=("$script_dir/../locales")
+        candidates+=("$script_dir/locales")
+        candidates+=("$script_dir/../share/myssh/locales")
+        candidates+=("$script_dir/../../share/myssh/locales")
+        local parent_dir
+        parent_dir=$(cd "$script_dir/.." 2>/dev/null && pwd)
+        if [[ -n "$parent_dir" ]]; then
+            candidates+=("$parent_dir/locales")
+        fi
+    fi
+
+    candidates+=("/usr/local/share/myssh/locales")
+    if [[ -n "$HOME" ]]; then
+        candidates+=("$HOME/.local/share/myssh/locales")
+        candidates+=("$HOME/.config/myssh/locales")
+    fi
+
+    local candidate
+    for candidate in "${candidates[@]}"; do
+        if [[ -d "$candidate" && -f "$candidate/zh.json" ]]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+
+    echo ""
+    return 1
+}
+
+load_locale_variables() {
+    local lang="$1"
+    local prefix="$2"
+    local locale_dir
+    locale_dir=$(resolve_locale_dir)
+    local locale_file=""
+
+    if [[ -n "$locale_dir" ]]; then
+        locale_file="$locale_dir/${lang}.json"
+    fi
+
+    if [[ -z "$locale_file" || ! -f "$locale_file" ]]; then
+        return 1
+    fi
+
+    local python_output
+    python_output=$(python3 - "$locale_file" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    data = json.load(path.open('r', encoding='utf-8'))
+except Exception:
+    sys.exit(1)
+
+def flatten(prefix, value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            new_prefix = f"{prefix}.{key}" if prefix else key
+            yield from flatten(new_prefix, child)
+    else:
+        yield prefix, str(value)
+
+for key, value in flatten("", data):
+    safe_value = value.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
+    sys.stdout.write(f"{key}\t{safe_value}\n")
+PY
+) || return 1
+
+    local var_name
+    for var_name in $(compgen -v "${prefix}_"); do
+        unset "$var_name"
+    done
+
+    while IFS=$'\t' read -r raw_key raw_value; do
+        [[ -z "$raw_key" ]] && continue
+        local sanitized
+        sanitized=$(sanitize_locale_key "$raw_key")
+        local assignment
+        printf -v assignment "%s_%s=%q" "$prefix" "$sanitized" "$raw_value"
+        eval "$assignment"
+    done <<< "$python_output"
+
+    return 0
+}
+
+init_default_locale() {
+    if [[ "$MYSSH_DEFAULT_LOCALE_LOADED" == "true" ]]; then
+        return
+    fi
+
+    if load_locale_variables "$MYSSH_DEFAULT_LANG" "I18N_DEFAULT"; then
+        MYSSH_DEFAULT_LOCALE_LOADED=true
+        return
+    fi
+
+    I18N_DEFAULT_GENERAL_ERROR_LABEL="错误"
+    I18N_DEFAULT_GENERAL_WARNING_LABEL="警告"
+    I18N_DEFAULT_GENERAL_INFO_LABEL="信息"
+    I18N_DEFAULT_GENERAL_SUCCESS_LABEL="成功"
+    I18N_DEFAULT_ERROR_UNKNOWN="未知错误"
+    MYSSH_DEFAULT_LOCALE_LOADED=true
+}
+
+set_active_language() {
+    local lang
+    lang=$(normalize_lang "$1")
+    if ! is_supported_language "$lang"; then
+        lang="$MYSSH_DEFAULT_LANG"
+    fi
+
+    if ! load_locale_variables "$lang" "I18N_ACTIVE"; then
+        load_locale_variables "$MYSSH_DEFAULT_LANG" "I18N_ACTIVE" >/dev/null 2>&1 || true
+        lang="$MYSSH_DEFAULT_LANG"
+    fi
+
+    MYSSH_CURRENT_LANG="$lang"
+}
+
+detect_system_language() {
+    local locale_value="${LC_ALL:-${LANG:-${LANGUAGE:-}}}"
+    if [[ -n "$locale_value" ]]; then
+        local normalized
+        normalized=$(normalize_lang "$locale_value")
+        if is_supported_language "$normalized"; then
+            echo "$normalized"
+            return 0
+        fi
+    fi
+
+    echo ""
+    return 1
+}
+
+read_config_language() {
+    local config_dir
+    config_dir=$(get_config_dir)
+    local settings_file="$config_dir/settings.json"
+
+    if [[ -f "$settings_file" ]]; then
+        local lang
+        lang=$(python3 - "$settings_file" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+try:
+    data = json.load(path.open('r', encoding='utf-8'))
+except Exception:
+    sys.exit(1)
+
+lang = data.get("language")
+if isinstance(lang, str):
+    lang = lang.strip()
+    if lang:
+        sys.stdout.write(lang)
+PY
+)
+        if [[ -n "$lang" ]]; then
+            echo "$lang"
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+resolve_language_preference() {
+    local cli_lang="$1"
+    local env_lang="${MYSSH_LANG:-}"
+    local config_lang
+    config_lang=$(read_config_language 2>/dev/null) || config_lang=""
+    local system_lang
+    system_lang=$(detect_system_language 2>/dev/null) || system_lang=""
+
+    if [[ -n "$cli_lang" ]]; then
+        local normalized_cli
+        normalized_cli=$(normalize_lang "$cli_lang")
+        if is_supported_language "$normalized_cli"; then
+            echo "$normalized_cli"
+            return 0
+        fi
+    fi
+
+    if [[ -n "$env_lang" ]]; then
+        local normalized_env
+        normalized_env=$(normalize_lang "$env_lang")
+        if is_supported_language "$normalized_env"; then
+            echo "$normalized_env"
+            return 0
+        fi
+    fi
+
+    if [[ -n "$config_lang" ]]; then
+        local normalized_config
+        normalized_config=$(normalize_lang "$config_lang")
+        if is_supported_language "$normalized_config"; then
+            echo "$normalized_config"
+            return 0
+        fi
+    fi
+
+    if [[ -n "$system_lang" ]]; then
+        echo "$system_lang"
+        return 0
+    fi
+
+    echo "$MYSSH_DEFAULT_LANG"
+    return 0
+}
+
+init_locale() {
+    local cli_lang="$1"
+
+    init_default_locale
+
+    local selected_lang
+    selected_lang=$(resolve_language_preference "$cli_lang")
+    set_active_language "$selected_lang"
+}
+
+t() {
+    local key="$1"
+    shift || true
+
+    local sanitized
+    sanitized=$(sanitize_locale_key "$key")
+    local active_var="I18N_ACTIVE_${sanitized}"
+    local template="${!active_var:-}"
+
+    if [[ -z "$template" ]]; then
+        local default_var="I18N_DEFAULT_${sanitized}"
+        template="${!default_var:-}"
+        if [[ -z "$template" ]]; then
+            template="$key"
+        fi
+        if [[ "${MYSSH_I18N_DEBUG:-0}" == "1" ]]; then
+            echo "i18n missing key: $key (lang=$MYSSH_CURRENT_LANG)" >&2
+        fi
+    fi
+
+    local formatted="$template"
+    if [[ $# -gt 0 ]]; then
+        printf -v formatted "$template" "$@"
+    fi
+
+    local resolved
+    printf -v resolved '%b' "$formatted"
+    echo "$resolved"
+}
+
+# =============================================================================
 # 安全和工具函数
 # =============================================================================
 
@@ -205,31 +515,37 @@ sanitize_input() {
     echo "$result"
 }
 
+# 错误信息函数
+error_msg() {
+    local msg="$1"
+    echo -e "${RED}$(t 'general.error_label'): $msg${NC}" >&2
+}
+
 # 错误退出函数
 error_exit() {
     local error_code="$1"
     local error_msg="$2"
 
-    echo -e "${RED}错误: $error_msg${NC}" >&2
+    error_msg "$error_msg"
     exit "$error_code"
 }
 
 # 信息输出函数
 info_msg() {
     local msg="$1"
-    echo -e "${BLUE}信息: $msg${NC}"
+    echo -e "${BLUE}$(t 'general.info_label'): $msg${NC}"
 }
 
 # 成功消息函数
 success_msg() {
     local msg="$1"
-    echo -e "${GREEN}✓ $msg${NC}"
+    echo -e "${GREEN}$(t 'general.success_label'): $msg${NC}"
 }
 
 # 警告消息函数
 warning_msg() {
     local msg="$1"
-    echo -e "${YELLOW}警告: $msg${NC}"
+    echo -e "${YELLOW}$(t 'general.warning_label'): $msg${NC}"
 }
 
 # 权限检查
@@ -384,19 +700,19 @@ parse_ssh_args() {
 
 # 添加SSH配置
 add_ssh_config() {
-    echo -e "${GREEN}添加新的 SSH 配置${NC}"
-    echo "请输入 SSH 连接命令 (例如: example-user@192.168.1.100 -p 22):"
+    echo -e "${GREEN}$(t 'add.title')${NC}"
+    echo "$(t 'add.prompt_command')"
     echo -n "> "
     read -r ssh_input
 
     if [[ -z "$ssh_input" ]]; then
-        error_exit $E_INVALID_ARGS "SSH 连接命令不能为空"
+        error_exit $E_INVALID_ARGS "$(t 'error.ssh_command_required')"
     fi
 
-    # 解析SSH参数
-    local parsed=$(parse_ssh_args "$ssh_input")
+    local parsed
+    parsed=$(parse_ssh_args "$ssh_input")
     if [[ $? -ne 0 ]]; then
-        error_exit $E_INVALID_ARGS "无法解析SSH命令参数，请检查格式是否正确"
+        error_exit $E_INVALID_ARGS "$(t 'error.invalid_ssh_command')"
     fi
 
     local user=$(echo "$parsed" | cut -d'|' -f1)
@@ -405,36 +721,32 @@ add_ssh_config() {
     local identity_file=$(echo "$parsed" | cut -d'|' -f4)
 
     if [[ -z "$user" || -z "$host" ]]; then
-        error_exit $E_INVALID_ARGS "无法解析用户名和主机地址"
+        error_exit $E_INVALID_ARGS "$(t 'error.invalid_user_or_host')"
     fi
 
-    # 获取别名
-    echo "请为此配置输入一个别名 (例如: GPU):"
+    echo "$(t 'add.prompt_alias')"
     echo -n "> "
     read -r alias_name
 
     alias_name=$(sanitize_input "$alias_name" "alias")
     if [[ -z "$alias_name" ]]; then
-        error_exit $E_INVALID_ARGS "别名不能为空或包含非法字符"
+        error_exit $E_INVALID_ARGS "$(t 'error.invalid_alias')"
     fi
 
-    # 检查别名是否已存在
     if is_saved_alias "$alias_name"; then
-        warning_msg "别名 '$alias_name' 已存在"
-        echo "是否覆盖? (y/N):"
+        warning_msg "$(t 'warn.alias_exists' "$alias_name")"
+        echo "$(t 'prompt.overwrite')"
         echo -n "> "
         read -r overwrite
 
         if [[ "$overwrite" != "y" && "$overwrite" != "Y" ]]; then
-            info_msg "操作已取消"
+            info_msg "$(t 'info.operation_cancelled')"
             exit 0
         fi
 
-        # 删除旧配置
         remove_config_internal "$alias_name"
     fi
 
-    # 保存配置到文件
     local path_info
     path_info=$(get_config_paths)
     local config_file=$(echo "$path_info" | cut -d':' -f2)
@@ -442,11 +754,10 @@ add_ssh_config() {
     local timestamp=$(date '+%Y-%m-%d %H:%M:%S')
     echo "$alias_name|$user|$host|$port|$identity_file|$timestamp|$timestamp" >> "$config_file"
 
-    # 添加到SSH配置文件
     add_to_ssh_config "$alias_name" "$user" "$host" "$port" "$identity_file"
 
-    success_msg "SSH 配置已保存: '$alias_name' -> $user@$host:$port"
-    info_msg "现在可以使用 'myssh $alias_name' 或 'ssh $alias_name' 连接"
+    success_msg "$(t 'success.config_saved' "$alias_name" "$user" "$host" "$port")"
+    info_msg "$(t 'info.connect_usage' "$alias_name" "$alias_name")"
 }
 
 # 添加配置到SSH配置文件
